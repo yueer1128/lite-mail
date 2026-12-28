@@ -1,0 +1,19 @@
+CREATE TABLE accounts(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ login TEXT NOT NULL, imap_host TEXT NOT NULL, imap_port INTEGER NOT NULL,
+ smtp_host TEXT NOT NULL, smtp_port INTEGER NOT NULL, route TEXT NOT NULL,
+ version INTEGER NOT NULL, credential TEXT NOT NULL UNIQUE);
+CREATE TABLE cleanup(credential TEXT PRIMARY KEY);
+CREATE TABLE folders(
+ account INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+ name TEXT NOT NULL, validity INTEGER, refreshed INTEGER, PRIMARY KEY(account,name));
+CREATE TABLE messages(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL, folder TEXT NOT NULL,
+ validity INTEGER NOT NULL, uid INTEGER NOT NULL, stamp INTEGER NOT NULL,
+ subject TEXT NOT NULL, sender TEXT NOT NULL, seen INTEGER NOT NULL, starred INTEGER NOT NULL,
+ size INTEGER NOT NULL, FOREIGN KEY(account,folder) REFERENCES folders ON DELETE CASCADE,
+ UNIQUE(account,folder,validity,uid));
+CREATE INDEX recent ON messages(stamp DESC,id DESC);
+CREATE INDEX per_folder ON messages(account,folder,stamp DESC,id DESC);
+CREATE TABLE bodies(message INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE, plain TEXT NOT NULL);
+PRAGMA user_version=1;

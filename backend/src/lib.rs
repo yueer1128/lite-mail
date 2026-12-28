@@ -1,0 +1,398 @@
+//! Local-first read-only mailbox. All network operations require an account id.
+mod accounts;
+mod mail;
+mod network;
+mod store;
+use accounts::Vault;
+pub use accounts::{Account, Config};
+pub use network::Route;
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use store::Store;
+use tokio::sync::{Mutex, Semaphore, watch};
+use tokio_rustls::{TlsConnector, rustls};
+use zeroize::Zeroizing;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Storage,
+    Vault,
+    Offline,
+    Proxy,
+    Blocked,
+    Tls,
+    Auth,
+    NotCached,
+    Stale,
+    Limit,
+    Unsupported,
+    Cancelled,
+    Protocol,
+    Timeout,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+impl Error {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Invalid => "INVALID_CONFIG",
+            Self::Storage => "STORAGE",
+            Self::Vault => "VAULT_UNAVAILABLE",
+            Self::Offline => "OFFLINE",
+            Self::Proxy => "PROXY_UNAVAILABLE",
+            Self::Blocked => "ROUTE_BLOCKED",
+            Self::Tls => "TLS_INVALID",
+            Self::Auth => "AUTH_REQUIRED",
+            Self::NotCached => "NOT_CACHED",
+            Self::Stale => "STALE_MESSAGE",
+            Self::Limit => "CONTENT_LIMIT",
+            Self::Unsupported => "UNSUPPORTED",
+            Self::Cancelled => "CANCELLED",
+            Self::Protocol => "PROTOCOL",
+            Self::Timeout => "TIMEOUT",
+        }
+    }
+    pub fn retryable(self) -> bool {
+        matches!(self, Self::Timeout | Self::Offline | Self::Proxy)
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub id: i64,
+    pub account: i64,
+    pub timestamp: i64,
+    pub subject: String,
+    pub sender: String,
+    pub seen: bool,
+    pub starred: bool,
+    pub size: u32,
+    pub cached: bool,
+}
+struct Login {
+    id: i64,
+    version: i64,
+    config: Config,
+    password: Zeroizing<String>,
+}
+struct Location {
+    account: i64,
+    folder: String,
+    validity: u32,
+    uid: u32,
+    size: u32,
+}
+struct Row {
+    uid: u32,
+    timestamp: i64,
+    subject: String,
+    sender: String,
+    seen: bool,
+    starred: bool,
+    size: u32,
+}
+enum Change {
+    Page {
+        folders: Vec<String>,
+        folder: String,
+        validity: u32,
+        rows: Vec<Row>,
+        total: u32,
+    },
+    Body(i64, String),
+}
+
+type Completion = watch::Receiver<Option<Result<()>>>;
+struct Job {
+    folder: String,
+    done: Completion,
+}
+struct State {
+    jobs: HashMap<i64, Job>,
+    cancel: HashMap<i64, watch::Sender<bool>>,
+    closed: bool,
+}
+struct Core {
+    store: Arc<Store>,
+    db: Arc<Semaphore>,
+    tls: TlsConnector,
+    state: Mutex<State>,
+    sync: Semaphore,
+    body: Semaphore,
+    parse: Arc<Semaphore>,
+}
+pub struct Backend(Arc<Core>);
+
+/// The snapshot is local. Each notification follows one complete refresh attempt.
+pub struct Inbox {
+    pub cached: Vec<Message>,
+    pub last_refresh: Option<i64>,
+    pub updates: watch::Receiver<Option<Result<()>>>,
+}
+impl Core {
+    async fn local<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let permit = self
+            .db
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Cancelled)?;
+        let db = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = permit;
+            work(&db)
+        })
+        .await
+        .map_err(|_| Error::Storage)?
+    }
+}
+impl State {
+    fn token(&mut self, id: i64) -> Result<watch::Receiver<bool>> {
+        if self.closed {
+            return Err(Error::Cancelled);
+        }
+        Ok(self
+            .cancel
+            .entry(id)
+            .or_insert_with(|| watch::channel(false).0)
+            .subscribe())
+    }
+    async fn stop(&mut self, id: i64) {
+        if let Some(tx) = self.cancel.remove(&id) {
+            tx.send_replace(true);
+            tx.closed().await;
+        }
+        self.jobs.remove(&id);
+    }
+}
+impl Backend {
+    #[cfg(windows)]
+    pub async fn open() -> Result<Self> {
+        let path =
+            std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(Error::Storage)?)
+                .join("Lite-Mail");
+        let store = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&path).map_err(|_| Error::Storage)?;
+            Store::open(&path.join("mail.sqlite3"), Box::new(accounts::Windows))
+        })
+        .await
+        .map_err(|_| Error::Storage)??;
+        let roots =
+            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        #[expect(
+            deprecated,
+            reason = "The pinned ring provider keeps the Windows GNU build small. Revisit before release."
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|_| Error::Tls)?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok(Self::new(store, Arc::new(tls).into()))
+    }
+    fn new(store: Store, tls: TlsConnector) -> Self {
+        Self(Arc::new(Core {
+            store: Arc::new(store),
+            db: Arc::new(Semaphore::new(1)),
+            tls,
+            state: Mutex::new(State {
+                jobs: HashMap::new(),
+                cancel: HashMap::new(),
+                closed: false,
+            }),
+            sync: Semaphore::new(2),
+            body: Semaphore::new(1),
+            parse: Arc::new(Semaphore::new(1)),
+        }))
+    }
+    pub async fn save_account(&self, config: Config, password: String) -> Result<i64> {
+        let password = Zeroizing::new(password);
+        let mut state = self.0.state.lock().await;
+        if state.closed {
+            return Err(Error::Cancelled);
+        }
+        config.validate()?;
+        let address = config.address.clone();
+        if let Some(id) = self.0.local(move |db| db.find(&address)).await? {
+            state.stop(id).await;
+        }
+        self.0.local(move |db| db.save(config, password)).await
+    }
+    pub async fn remove_account(&self, id: i64) -> Result<()> {
+        let mut state = self.0.state.lock().await;
+        state.stop(id).await;
+        self.0.local(move |db| db.remove(id)).await
+    }
+    pub async fn list_accounts(&self) -> Result<Vec<Account>> {
+        self.0.local(Store::accounts).await
+    }
+    pub async fn list_folders(&self, id: i64) -> Result<Vec<String>> {
+        self.0.local(move |db| db.folders(id)).await
+    }
+    pub async fn list_messages(
+        &self,
+        account: Option<i64>,
+        folder: &str,
+        before: Option<(i64, i64)>,
+    ) -> Result<Vec<Message>> {
+        let folder = folder.to_string();
+        self.0
+            .local(move |db| db.list(account, folder, before))
+            .await
+    }
+    pub async fn cached_body(&self, id: i64) -> Result<String> {
+        self.0.local(move |db| db.body(id)).await
+    }
+    pub async fn get_message(&self, id: i64) -> Result<String> {
+        match self.cached_body(id).await {
+            Err(Error::NotCached) => {}
+            other => return other,
+        }
+        let mut state = self.0.state.lock().await;
+        let loc = self.0.local(move |db| db.location(id)).await?;
+        let token = state.token(loc.account)?;
+        drop(state);
+        self.0
+            .run(loc.account, Request::Body(id, loc), token)
+            .await?;
+        self.cached_body(id).await
+    }
+    /// Start one refresh after the local read. Drop updates to stop future ticks.
+    /// None disables periodic work. Authentication errors stop the loop.
+    pub async fn start_inbox(&self, id: i64, period: Option<Duration>) -> Result<Inbox> {
+        if period
+            .is_some_and(|d| !(Duration::from_secs(300)..=Duration::from_secs(86400)).contains(&d))
+        {
+            return Err(Error::Invalid);
+        }
+        let mut state = self.0.state.lock().await;
+        let (cached, last_refresh) = self.0.local(move |db| db.snapshot(id)).await?;
+        let mut stop = state.token(id)?;
+        drop(state);
+        let (tx, updates) = watch::channel(None);
+        let weak = Arc::downgrade(&self.0);
+        tokio::spawn(async move {
+            loop {
+                let Some(core) = weak.upgrade() else { break };
+                let app = Backend(core);
+                let result = tokio::select! {
+                    biased;
+                    _=stop.changed()=>break,
+                    _=tx.closed()=>break,
+                    r=app.refresh(id,"INBOX")=>r,
+                };
+                drop(app);
+                tx.send_replace(Some(result));
+                if result.is_err_and(|e| !e.retryable()) {
+                    break;
+                }
+                let Some(delay) = period else { break };
+                tokio::select! {_=stop.changed()=>break,_=tx.closed()=>break,_=tokio::time::sleep(delay)=>{}}
+            }
+        });
+        Ok(Inbox {
+            cached,
+            last_refresh,
+            updates,
+        })
+    }
+    pub async fn refresh(&self, id: i64, folder: &str) -> Result<()> {
+        let mut state = self.0.state.lock().await;
+        let mut done = if let Some(job) = state.jobs.get(&id) {
+            if job.folder != folder {
+                return Err(Error::Blocked);
+            }
+            job.done.clone()
+        } else {
+            let token = state.token(id)?;
+            let (tx, done) = watch::channel(None);
+            let core = self.0.clone();
+            let folder = folder.to_owned();
+            state.jobs.insert(
+                id,
+                Job {
+                    folder: folder.clone(),
+                    done: done.clone(),
+                },
+            );
+            tokio::spawn(async move {
+                let result = core.run(id, Request::Page(folder), token).await;
+                let mut state = core.state.lock().await;
+                if state
+                    .jobs
+                    .get(&id)
+                    .is_some_and(|job| job.done.same_channel(&tx.subscribe()))
+                {
+                    state.jobs.remove(&id);
+                }
+                tx.send_replace(Some(result));
+            });
+            done
+        };
+        drop(state);
+        let r = done
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| Error::Cancelled)?;
+        r.unwrap()
+    }
+    /// Cancels all pending network reads for this account, including periodic work.
+    pub async fn cancel_refresh(&self, id: i64) {
+        self.0.state.lock().await.stop(id).await;
+    }
+    pub async fn shutdown(&self) {
+        let mut state = self.0.state.lock().await;
+        state.closed = true;
+        let signals = std::mem::take(&mut state.cancel);
+        for signal in signals.values() {
+            signal.send_replace(true);
+        }
+        drop(state);
+        for signal in signals.values() {
+            signal.closed().await;
+        }
+        let _db = self.0.db.acquire().await;
+        let _parser = self.0.parse.acquire().await;
+    }
+}
+enum Request {
+    Page(String),
+    Body(i64, Location),
+}
+impl Core {
+    async fn run(&self, id: i64, req: Request, mut token: watch::Receiver<bool>) -> Result<()> {
+        let check = token.clone();
+        let work = async {
+            let slots = match req {
+                Request::Page(_) => &self.sync,
+                Request::Body(..) => &self.body,
+            };
+            let _slot = slots.acquire().await.map_err(|_| Error::Cancelled)?;
+            let login = self.local(move |db| db.login(id)).await?;
+            let mut result = self.fetch(&login, &req).await;
+            if result.as_ref().is_err_and(|e| e.retryable()) {
+                let jitter = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .subsec_millis()
+                    % 200;
+                tokio::time::sleep(Duration::from_millis(300 + jitter as u64)).await;
+                result = self.fetch(&login, &req).await;
+            }
+            Ok::<_, Error>((login, result?))
+        };
+        let (login, change) = tokio::select! {
+            biased;
+            _=token.changed()=>return Err(Error::Cancelled),
+            result=tokio::time::timeout(Duration::from_secs(45),work)=>result.map_err(|_|Error::Timeout)??,
+        };
+        // Once the SQL work starts, wait for its real result. Cancellation is
+        // checked inside the transaction immediately before commit.
+        self.local(move |db| db.commit(&login, change, check)).await
+    }
+}
+
+#[cfg(test)]
+mod tests;
