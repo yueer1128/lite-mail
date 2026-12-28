@@ -1,7 +1,7 @@
 use super::*;
 use async_imap::{error::Error as Imap, types::Flag};
 use futures_util::TryStreamExt;
-use mail_parser::{MessageParser, PartType};
+use mail_parser::{MessageParser, MimeHeaders, PartType};
 use tokio::io::{self, AsyncReadExt};
 const RAW: usize = 25 * 1024 * 1024;
 const TEXT: usize = 2 * 1024 * 1024;
@@ -50,12 +50,14 @@ fn check_parts(
     }
     Ok(())
 }
+#[cfg(test)]
 pub(super) fn plain(raw: &[u8]) -> Result<String> {
-    if raw.len() > RAW {
-        return Err(Error::Limit);
+    match content(raw, 0, None)? {
+        Change::Content(_, Some(text), _) => Ok(text),
+        _ => Err(Error::Protocol),
     }
-    let msg = MessageParser::default().parse(raw).ok_or(Error::Protocol)?;
-    check_parts(&msg, 0, 1, &mut 0)?;
+}
+fn extract_text(msg: &mail_parser::Message<'_>) -> Result<String> {
     let mut text = String::new();
     for id in &msg.text_body {
         let part = msg.parts.get(*id as usize).ok_or(Error::Protocol)?;
@@ -108,7 +110,7 @@ impl Core {
                 _ => Error::from(e),
             })?;
         match request {
-            Request::Page(folder) => {
+            Request::Page(folder, anchor) => {
                 let mut folders = vec![];
                 {
                     let mut list = session.list(None, Some("*")).await?;
@@ -132,21 +134,40 @@ impl Core {
                 }
                 let mb = session.examine(folder).await?;
                 let validity = mb.uid_validity.filter(|v| *v != 0).ok_or(Error::Protocol)?;
+                let mut upper = u32::MAX;
+                let mut total = mb.exists;
+                if let Some(loc) = anchor {
+                    if validity != loc.validity {
+                        return Err(Error::Stale);
+                    }
+                    upper = loc.uid - 1;
+                    let mut found = session.uid_fetch(loc.uid.to_string(), "(UID)").await?;
+                    let anchor = found.try_next().await?.ok_or(Error::Stale)?;
+                    if anchor.uid != Some(loc.uid)
+                        || anchor.message == 0
+                        || anchor.message > mb.exists
+                        || found.try_next().await?.is_some()
+                    {
+                        return Err(Error::Stale);
+                    }
+                    total = anchor.message - 1;
+                }
                 let mut rows = Vec::<Row>::new();
-                if mb.exists > 0 {
-                    let first = mb.exists.saturating_sub(49).max(1);
+                if total > 0 {
+                    let first = total.saturating_sub(49).max(1);
                     let mut sequences = [false; 50];
                     let mut items = session
                         .fetch(
-                            format!("{first}:{}", mb.exists),
+                            format!("{first}:{}", total),
                             "(UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE)",
                         )
                         .await?;
                     while let Some(item) = items.try_next().await? {
                         let uid = item.uid.ok_or(Error::Protocol)?;
                         if uid == 0
+                            || uid > upper
                             || item.message < first
-                            || item.message > mb.exists
+                            || item.message > total
                             || std::mem::replace(
                                 &mut sequences[(item.message - first) as usize],
                                 true,
@@ -161,15 +182,22 @@ impl Core {
                             .from
                             .as_ref()
                             .and_then(|v| v.first())
-                            .map(|a| {
-                                format!(
+                            .map(|a| -> Result<_> {
+                                let address = format!(
                                     "{}@{}",
                                     String::from_utf8_lossy(
                                         a.mailbox.as_deref().unwrap_or_default()
                                     ),
                                     String::from_utf8_lossy(a.host.as_deref().unwrap_or_default())
-                                )
+                                );
+                                let name = subject(a.name.as_deref().unwrap_or_default())?;
+                                Ok(if name.is_empty() {
+                                    address
+                                } else {
+                                    format!("{name} <{address}>")
+                                })
                             })
+                            .transpose()?
                             .unwrap_or_default();
                         if sender.len() > 1024 {
                             return Err(Error::Limit);
@@ -184,7 +212,7 @@ impl Core {
                             size: item.size.ok_or(Error::Protocol)?,
                         });
                     }
-                    if rows.len() != mb.exists.min(50) as usize {
+                    if rows.len() != total.min(50) as usize {
                         return Err(Error::Protocol);
                     }
                 }
@@ -193,10 +221,90 @@ impl Core {
                     folder: folder.clone(),
                     validity,
                     rows,
-                    total: mb.exists,
+                    total,
+                    upper,
                 })
             }
-            Request::Body(id, loc) => {
+            Request::Edit(id, loc, edit) => {
+                use async_imap::types::NameAttribute;
+                let mut trash = None;
+                if matches!(edit, Edit::Trash) {
+                    if !session.capabilities().await?.has_str("MOVE") {
+                        return Err(Error::Unsupported);
+                    }
+                    let mut list = session.list(None, Some("*")).await?;
+                    while let Some(entry) = list.try_next().await? {
+                        if entry.attributes().contains(&NameAttribute::Trash) {
+                            let name = entry.name();
+                            if trash.is_some()
+                                || entry.attributes().contains(&NameAttribute::NoSelect)
+                                || name.is_empty()
+                                || name.len() > 1024
+                                || name.contains(char::is_control)
+                                || name.eq_ignore_ascii_case("INBOX")
+                                || name.eq_ignore_ascii_case(&loc.folder)
+                            {
+                                return Err(Error::Unsupported);
+                            }
+                            trash = Some(name.to_owned());
+                        }
+                    }
+                    if trash.is_none() {
+                        return Err(Error::Unsupported);
+                    }
+                }
+                let mb = session.select(&loc.folder).await?;
+                if mb.uid_validity != Some(loc.validity) {
+                    return Err(Error::Stale);
+                }
+                let uid = loc.uid.to_string();
+                if let Some(name) = trash {
+                    if !session
+                        .uid_search(format!("UID {uid}"))
+                        .await?
+                        .contains(&loc.uid)
+                    {
+                        return Err(Error::Stale);
+                    }
+                    session.uid_mv(&uid, name).await?;
+                    if session
+                        .uid_search(format!("UID {uid}"))
+                        .await?
+                        .contains(&loc.uid)
+                    {
+                        return Err(Error::Protocol);
+                    }
+                    return Ok(Change::Moved(*id));
+                }
+                let (add, flag) = match edit {
+                    Edit::Seen(v) => (*v, r"\Seen"),
+                    Edit::Starred(v) => (*v, r"\Flagged"),
+                    Edit::Trash => return Err(Error::Unsupported),
+                };
+                let sign = if add { '+' } else { '-' };
+                // The streaming STORE helper discards tagged NO/BAD. Require tagged OK.
+                session
+                    .run_command_and_check_ok(format!(
+                        "UID STORE {uid} {sign}FLAGS.SILENT ({flag})"
+                    ))
+                    .await?;
+                let mut items = session.uid_fetch(uid, "(UID FLAGS)").await?;
+                let item = items.try_next().await?.ok_or(Error::Stale)?;
+                if item.uid != Some(loc.uid) || items.try_next().await?.is_some() {
+                    return Err(Error::Stale);
+                }
+                let flags = Flags {
+                    seen: item.flags().any(|f| f == Flag::Seen),
+                    starred: item.flags().any(|f| f == Flag::Flagged),
+                };
+                if matches!(edit,Edit::Seen(v) if *v!=flags.seen)
+                    || matches!(edit,Edit::Starred(v) if *v!=flags.starred)
+                {
+                    return Err(Error::Unsupported);
+                }
+                Ok(Change::Flags(*id, flags))
+            }
+            Request::Body(id, loc, part) => {
                 if loc.size as usize > RAW {
                     return Err(Error::Limit);
                 }
@@ -224,14 +332,86 @@ impl Core {
                     .acquire_owned()
                     .await
                     .map_err(|_| Error::Cancelled)?;
-                let text = tokio::task::spawn_blocking(move || {
+                let id = *id;
+                let part = *part;
+                tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    plain(item.body().ok_or(Error::Protocol)?)
+                    let raw = item.body().ok_or(Error::Protocol)?;
+                    content(raw, id, part)
                 })
                 .await
-                .map_err(|_| Error::Protocol)??;
-                Ok(Change::Body(*id, text))
+                .map_err(|_| Error::Protocol)?
             }
         }
+    }
+}
+
+pub(super) fn safe_name(name: &str) -> String {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|p| {
+        stem.strip_prefix(p)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    });
+    if device
+        || stem.is_empty()
+        || name.len() > 180
+        || name.trim() != name
+        || name.ends_with('.')
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    {
+        "attachment.bin".into()
+    } else {
+        name.into()
+    }
+}
+fn content(raw: &[u8], id: i64, request: Option<PartRequest>) -> Result<Change> {
+    if raw.len() > RAW {
+        return Err(Error::Limit);
+    }
+    let msg = MessageParser::default().parse(raw).ok_or(Error::Protocol)?;
+    check_parts(&msg, 0, 1, &mut 0)?;
+    let mut parts = vec![];
+    for &part in &msg.attachments {
+        let p = msg.parts.get(part as usize).ok_or(Error::Protocol)?;
+        if p.is_encoding_problem {
+            return Err(Error::Protocol);
+        }
+        let data = p.contents();
+        if data.len() > RAW {
+            return Err(Error::Limit);
+        }
+        if let Some(PartRequest::Save(wanted)) = request {
+            if part == wanted {
+                return Ok(Change::Download(data.to_vec()));
+            }
+            continue;
+        }
+        let media_type = p
+            .content_type()
+            .and_then(|t| Some(format!("{}/{}", t.ctype(), t.subtype()?)))
+            .filter(|s| s.len() <= 128 && !s.contains(char::is_control))
+            .unwrap_or_else(|| "application/octet-stream".into());
+        parts.push(Attachment {
+            part,
+            name: safe_name(p.attachment_name().unwrap_or("")),
+            media_type,
+            size: data.len() as u64,
+        });
+    }
+    match request {
+        None => Ok(Change::Content(id, Some(extract_text(&msg)?), parts)),
+        Some(PartRequest::List) => Ok(Change::Content(id, None, parts)),
+        Some(PartRequest::Save(_)) => Err(Error::Stale),
     }
 }

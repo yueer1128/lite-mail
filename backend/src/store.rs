@@ -36,10 +36,17 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.pragma_update(None, "foreign_keys", true)?;
         let tx = db.transaction()?;
-        match tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
+        let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
+        match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1 => {}
+            1 | 2 => {}
             _ => return Err(Error::Unsupported),
+        }
+        if version < 2 {
+            tx.execute_batch("CREATE TABLE inspected(message INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE);
+            CREATE TABLE attachments(message INTEGER REFERENCES inspected ON DELETE CASCADE,
+            part INTEGER NOT NULL,name TEXT NOT NULL,media TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(message,part));
+            PRAGMA user_version=2;")?;
         }
         tx.commit()?;
         let store = Self {
@@ -185,28 +192,104 @@ impl Store {
         folder: String,
         before: Option<(i64, i64)>,
     ) -> Result<Vec<Message>> {
-        let db = self.lock()?;
-        let mut q = db.prepare(
-            "SELECT id,account,stamp,subject,sender,seen,starred,size,
-                    EXISTS(SELECT 1 FROM bodies WHERE message=m.id)
-             FROM messages m WHERE (?1 IS NULL OR account=?1) AND folder=?2
-             AND (stamp,id)<(?3,?4) ORDER BY stamp DESC,id DESC LIMIT 50",
+        if account.is_none() && folder != "INBOX" {
+            return Err(Error::Invalid);
+        }
+        self.query(account, &folder, "", before, 50)
+    }
+    pub fn search(
+        &self,
+        account: Option<i64>,
+        folder: String,
+        term: String,
+        before: Option<(i64, i64)>,
+    ) -> Result<Page> {
+        let (envelopes, cached_bodies) = self.lock()?.query_row(
+            "SELECT count(*),count(b.message) FROM messages m LEFT JOIN bodies b ON b.message=m.id
+             WHERE (?1 IS NULL OR account=?1) AND folder=?2",
+            params![account, folder],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let (stamp, id) = before.unwrap_or((i64::MAX, i64::MAX));
-        Ok(q.query_map(params![account, folder, stamp, id], |r| {
-            Ok(Message {
-                id: r.get(0)?,
-                account: r.get(1)?,
-                timestamp: r.get(2)?,
-                subject: r.get(3)?,
-                sender: r.get(4)?,
-                seen: r.get(5)?,
-                starred: r.get(6)?,
-                size: r.get(7)?,
-                cached: r.get(8)?,
+        let mut messages = self.query(account, &folder, &term, before, 51)?;
+        let next = if messages.len() > 50 {
+            messages.pop();
+            Some(Cursor {
+                account,
+                folder,
+                term,
+                before: (messages[49].timestamp, messages[49].id),
             })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+        } else {
+            None
+        };
+        Ok(Page {
+            messages,
+            next,
+            envelopes,
+            cached_bodies,
+        })
+    }
+    fn query(
+        &self,
+        account: Option<i64>,
+        folder: &str,
+        term: &str,
+        before: Option<(i64, i64)>,
+        limit: u32,
+    ) -> Result<Vec<Message>> {
+        let db = self.lock()?;
+        let pattern = format!(
+            "%{}%",
+            term.replace('!', "!!")
+                .replace('%', "!%")
+                .replace('_', "!_")
+        );
+        let mut q=db.prepare(
+            "SELECT id,account,stamp,subject,sender,seen,starred,size,b.message IS NOT NULL
+             FROM messages m LEFT JOIN bodies b ON b.message=m.id
+             WHERE (?1 IS NULL OR account=?1) AND folder=?2 AND (stamp,id)<(?3,?4)
+             AND (?5='%%' OR subject LIKE ?5 ESCAPE '!' OR sender LIKE ?5 ESCAPE '!' OR b.plain LIKE ?5 ESCAPE '!')
+             ORDER BY stamp DESC,id DESC LIMIT ?6")?;
+        let (stamp, id) = before.unwrap_or((i64::MAX, i64::MAX));
+        Ok(
+            q.query_map(params![account, folder, stamp, id, pattern, limit], |r| {
+                Ok(Message {
+                    id: r.get(0)?,
+                    account: r.get(1)?,
+                    timestamp: r.get(2)?,
+                    subject: r.get(3)?,
+                    sender: r.get(4)?,
+                    seen: r.get(5)?,
+                    starred: r.get(6)?,
+                    size: r.get(7)?,
+                    cached: r.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?,
+        )
+    }
+    pub fn parts(&self, id: i64) -> Result<Option<Vec<Attachment>>> {
+        let db = self.lock()?;
+        if !db
+            .prepare("SELECT 1 FROM inspected WHERE message=?")?
+            .exists([id])?
+        {
+            return Ok(None);
+        }
+        let mut q = db.prepare(
+            "SELECT part,name,media,size FROM attachments WHERE message=? ORDER BY part",
+        )?;
+        Ok(Some(
+            q.query_map([id], |r| {
+                Ok(Attachment {
+                    part: r.get(0)?,
+                    name: r.get(1)?,
+                    media_type: r.get(2)?,
+                    size: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?,
+        ))
     }
     pub fn location(&self, id: i64) -> Result<Location> {
         let db = self.lock()?;
@@ -248,12 +331,40 @@ impl Store {
             return Err(Error::Stale);
         }
         match change {
-            Change::Body(message, text) => {
-                let written=tx.execute(
-                    "INSERT OR REPLACE INTO bodies SELECT id,? FROM messages WHERE id=? AND account=?",
-                    params![text,message,id],
-                )?;
-                if written != 1 {
+            Change::Download(_) => return Err(Error::Protocol),
+            Change::Content(mid, text, parts) => {
+                if tx.execute(
+                    "INSERT OR REPLACE INTO inspected SELECT id FROM messages WHERE id=? AND account=?",
+                    params![mid,id],
+                )?!=1{return Err(Error::Stale)}
+                if let Some(text) = text {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO bodies VALUES(?,?)",
+                        params![mid, text],
+                    )?;
+                }
+                for part in parts {
+                    tx.execute(
+                        "INSERT INTO attachments VALUES(?,?,?,?,?)",
+                        params![mid, part.part, part.name, part.media_type, part.size],
+                    )?;
+                }
+            }
+            Change::Flags(mid, flags) => {
+                if tx.execute(
+                    "UPDATE messages SET seen=?,starred=? WHERE id=? AND account=?",
+                    params![flags.seen, flags.starred, mid, id],
+                )? != 1
+                {
+                    return Err(Error::Stale);
+                }
+            }
+            Change::Moved(mid) => {
+                if tx.execute(
+                    "DELETE FROM messages WHERE id=? AND account=?",
+                    params![mid, id],
+                )? != 1
+                {
                     return Err(Error::Stale);
                 }
             }
@@ -263,33 +374,42 @@ impl Store {
                 validity,
                 rows,
                 total,
+                upper,
             } => {
-                for name in folders {
+                if upper == u32::MAX {
+                    for name in folders {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO folders(account,name) VALUES(?,?)",
+                            params![id, name],
+                        )?;
+                    }
                     tx.execute(
-                        "INSERT OR IGNORE INTO folders(account,name) VALUES(?,?)",
-                        params![id, name],
-                    )?;
-                }
-                tx.execute(
-                    "INSERT INTO folders VALUES(?,?,?,unixepoch())
+                        "INSERT INTO folders VALUES(?,?,?,unixepoch())
                      ON CONFLICT(account,name) DO UPDATE SET
                      validity=excluded.validity,refreshed=excluded.refreshed",
-                    params![id, folder, validity],
-                )?;
-                tx.execute(
-                    "DELETE FROM messages WHERE account=? AND folder=? AND validity<>?",
-                    params![id, folder, validity],
-                )?;
+                        params![id, folder, validity],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM messages WHERE account=? AND folder=? AND validity<>?",
+                        params![id, folder, validity],
+                    )?;
+                } else if !tx
+                    .prepare("SELECT 1 FROM folders WHERE account=? AND name=? AND validity=?")?
+                    .exists(params![id, folder, validity])?
+                {
+                    return Err(Error::Stale);
+                }
                 // Only reconcile the complete mailbox or UIDs inside the fetched range.
                 let low = if total <= 50 {
                     0
                 } else {
                     rows.iter().map(|r| r.uid).min().ok_or(Error::Protocol)?
                 };
-                let mut existing =
-                    tx.prepare("SELECT uid FROM messages WHERE account=? AND folder=? AND uid>=?")?;
+                let mut existing = tx.prepare(
+                    "SELECT uid FROM messages WHERE account=? AND folder=? AND uid BETWEEN ? AND ?",
+                )?;
                 let stale = existing
-                    .query_map(params![id, folder, low], |r| r.get::<_, u32>(0))?
+                    .query_map(params![id, folder, low, upper], |r| r.get::<_, u32>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 drop(existing);
                 for uid in stale {

@@ -68,6 +68,7 @@ fn page(validity: u32, n: u32) -> Change {
         folder: "INBOX".into(),
         validity,
         total: n,
+        upper: u32::MAX,
         rows: (1..=n)
             .map(|i| Row {
                 uid: i * 3,
@@ -151,8 +152,12 @@ fn pages_and_validity() {
     assert_eq!(a.len(), 50);
     assert_eq!(list(Some((123, a[49].id))).len(), 3);
     let id = a[0].id;
-    db.commit(&login, Change::Body(id, "test".into()), token())
-        .unwrap();
+    db.commit(
+        &login,
+        Change::Content(id, Some("test".into()), vec![]),
+        token(),
+    )
+    .unwrap();
     assert_eq!(
         db.commit(&login, page(9, 1), watch::channel(true).1),
         Err(Error::Cancelled)
@@ -193,8 +198,12 @@ fn baseline() {
         db.commit(&login, page(1, n), token()).unwrap();
         if i == 1 {
             for id in 1..=200 {
-                db.commit(&login, Change::Body(id, "x".repeat(4096)), token())
-                    .unwrap();
+                db.commit(
+                    &login,
+                    Change::Content(id, Some("x".repeat(4096)), vec![]),
+                    token(),
+                )
+                .unwrap();
             }
         }
     }
@@ -371,4 +380,437 @@ async fn cancel_during_handshake() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn unified_search_and_removal() {
+    let f = Temp::new();
+    let server = Server::new().await;
+    let (app, a) = server.backend(&f).await;
+    let db = &app.0.store;
+    let b = save(db, config(2));
+    for id in [a, b] {
+        db.commit(&db.login(id).unwrap(), page(7, 28), token())
+            .unwrap();
+    }
+    let one = app.search_local(None, "INBOX", "邮件", None).await.unwrap();
+    assert_eq!(one.envelopes, 56);
+    let cursor = one.next.unwrap();
+    assert!(matches!(
+        app.search_local(Some(b), "INBOX", "邮件", Some(cursor.clone()))
+            .await,
+        Err(Error::Invalid)
+    ));
+    let two = app
+        .search_local(None, "INBOX", "邮件", Some(cursor))
+        .await
+        .unwrap();
+    assert_eq!(two.messages.len(), 6);
+    assert!(two.messages[0].id < one.messages[49].id);
+    let mid = two.messages[0].id;
+    db.commit(
+        &db.login(a).unwrap(),
+        Change::Content(mid, Some("摘要 Lite%_!".into()), vec![]),
+        token(),
+    )
+    .unwrap();
+    for term in ["摘要 lite", "%_!", "A@EXAMPLE.TEST"] {
+        let p = app
+            .search_local(Some(a), "INBOX", term, None)
+            .await
+            .unwrap();
+        assert_eq!((p.envelopes, p.cached_bodies), (28, 1));
+        assert_eq!(p.messages.len(), if term.contains('@') { 28 } else { 1 });
+    }
+    assert!(
+        app.search_local(Some(b), "INBOX", "%", None)
+            .await
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    assert!(app.list_messages(None, "Archive", None).await.is_err());
+    app.remove_account(a).await.unwrap();
+    assert_eq!(app.cached_body(mid).await, Err(Error::NotCached));
+    assert!(matches!(db.login(a), Err(Error::Stale)));
+    assert_eq!(
+        app.list_messages(None, "INBOX", None).await.unwrap().len(),
+        28
+    );
+    assert!(db.login(b).is_ok());
+}
+
+const SELECT: &str = "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n";
+impl Server {
+    async fn script(&self, steps: &[(&str, &str)]) {
+        let mut io = BufReader::new(
+            self.accept
+                .accept(self.listener.accept().await.unwrap().0)
+                .await
+                .unwrap(),
+        );
+        io.write_all(b"* OK ready\r\n").await.unwrap();
+        for &(want, reply) in std::iter::once(&("LOGIN", "")).chain(steps) {
+            let mut line = String::new();
+            io.read_line(&mut line).await.unwrap();
+            let (tag, cmd) = line.trim_end().split_once(' ').unwrap();
+            if want == "LOGIN" {
+                assert!(cmd.starts_with("LOGIN "))
+            } else {
+                assert_eq!(cmd, want)
+            }
+            let response = if reply == "NO" {
+                format!("{tag} NO denied\r\n")
+            } else {
+                format!("{reply}{tag} OK done\r\n")
+            };
+            io.write_all(response.as_bytes()).await.unwrap();
+        }
+        let mut line = String::new();
+        let _ = io.read_line(&mut line).await;
+        assert!(line.is_empty(), "{line}");
+    }
+    async fn exchange<T>(
+        &self,
+        steps: &[(&str, &str)],
+        work: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(self.script(steps), work).1
+        })
+        .await
+        .unwrap()
+    }
+    async fn seeded(&self, f: &Temp) -> Backend {
+        let (app, id) = self.backend(f).await;
+        let db = &app.0.store;
+        db.commit(&db.login(id).unwrap(), page(7, 1), token())
+            .unwrap();
+        app
+    }
+}
+#[tokio::test]
+async fn writes_require_valid_uid_and_safe_move() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let select = ("SELECT \"INBOX\"", SELECT);
+    let stale = (
+        "SELECT \"INBOX\"",
+        "* 1 EXISTS\r\n* OK [UIDVALIDITY 8] replaced\r\n",
+    );
+    assert_eq!(
+        s.exchange(&[stale], app.set_flags(1, MessageFlag::Seen, true))
+            .await,
+        Err(Error::Stale)
+    );
+    assert_eq!(
+        s.exchange(
+            &[select, (r"UID STORE 3 +FLAGS.SILENT (\Seen)", "NO")],
+            app.set_flags(1, MessageFlag::Seen, true)
+        )
+        .await,
+        Err(Error::Protocol)
+    );
+    assert!(!app.list_messages(None, "INBOX", None).await.unwrap()[0].seen);
+    for (flag, value, store, reply, expected) in [
+        (
+            MessageFlag::Starred,
+            true,
+            r"UID STORE 3 +FLAGS.SILENT (\Flagged)",
+            "* 1 FETCH (UID 3 FLAGS (\\Seen \\Flagged))\r\n",
+            Flags {
+                seen: true,
+                starred: true,
+            },
+        ),
+        (
+            MessageFlag::Seen,
+            false,
+            r"UID STORE 3 -FLAGS.SILENT (\Seen)",
+            "* 1 FETCH (UID 3 FLAGS (\\Flagged))\r\n",
+            Flags {
+                seen: false,
+                starred: true,
+            },
+        ),
+    ] {
+        assert_eq!(
+            s.exchange(
+                &[select, (store, ""), ("UID FETCH 3 (UID FLAGS)", reply)],
+                app.set_flags(1, flag, value)
+            )
+            .await
+            .unwrap(),
+            expected
+        );
+    }
+    let msg = &app.list_messages(None, "INBOX", None).await.unwrap()[0];
+    assert!(msg.starred && !msg.seen);
+    let caps = ("CAPABILITY", "* CAPABILITY IMAP4rev1 MOVE\r\n");
+    let list = ("LIST \"\" *", "* LIST (\\Trash) \"/\" \"Bin\"\r\n");
+    assert_eq!(
+        s.exchange(
+            &[("CAPABILITY", "* CAPABILITY IMAP4rev1\r\n")],
+            app.move_to_trash(1)
+        )
+        .await,
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        s.exchange(&[caps, list, stale], app.move_to_trash(1)).await,
+        Err(Error::Stale)
+    );
+    s.exchange(
+        &[
+            caps,
+            list,
+            select,
+            ("UID SEARCH UID 3", "* SEARCH 3\r\n"),
+            ("UID MOVE 3 \"Bin\"", "* 1 EXPUNGE\r\n"),
+            ("UID SEARCH UID 3", "* SEARCH\r\n"),
+        ],
+        app.move_to_trash(1),
+    )
+    .await
+    .unwrap();
+    assert!(
+        app.list_messages(None, "INBOX", None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+#[tokio::test]
+async fn older_and_reconnect() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let (app, id) = s.backend(&f).await;
+    let serve = async {
+        let mut io = BufReader::new(
+            s.accept
+                .accept(s.listener.accept().await.unwrap().0)
+                .await
+                .unwrap(),
+        );
+        io.write_all(b"* OK ready\r\n").await.unwrap();
+        let mut line = String::new();
+        io.read_line(&mut line).await.unwrap();
+        assert!(line.contains(" LOGIN "));
+        drop(io);
+        s.serve(false).await
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(serve, app.refresh(id, "INBOX")).1.unwrap()
+    })
+    .await
+    .unwrap();
+    let mid = app.list_messages(None, "INBOX", None).await.unwrap()[49].id;
+    let mut reply = String::new();
+    for i in 1..=3 {
+        reply.push_str(&format!("* {i} FETCH (UID {} FLAGS () INTERNALDATE \"01-Jan-2023 12:00:00 +0000\" RFC822.SIZE 85 ENVELOPE (NIL \"older\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n",i*3));
+    }
+    s.exchange(
+        &[
+            ("LIST \"\" *", "* LIST () \"/\" \"INBOX\"\r\n"),
+            (
+                "EXAMINE \"INBOX\"",
+                "* 53 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n",
+            ),
+            ("UID FETCH 12 (UID)", "* 4 FETCH (UID 12)\r\n"),
+            (
+                "FETCH 1:3 (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE)",
+                &reply,
+            ),
+        ],
+        app.load_older(mid),
+    )
+    .await
+    .unwrap();
+    let p = app
+        .search_local(None, "INBOX", "older", None)
+        .await
+        .unwrap();
+    assert_eq!((p.envelopes, p.messages.len()), (53, 3));
+}
+
+#[tokio::test]
+async fn parallel_routes_and_proxy_failure() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let f = Temp::new();
+        let server = Server::new().await;
+        let (app, a) = server.backend(&f).await;
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut c = config(2);
+        c.route = Route::Http(proxy.local_addr().unwrap());
+        c.login = "second".into();
+        c.imap_port = server.listener.local_addr().unwrap().port();
+        let target = format!("127.0.0.1:{}", c.imap_port);
+        let b = app.save_account(c, "other".into()).await.unwrap();
+        let tunnel = async {
+            let mut socket = BufReader::new(proxy.accept().await.unwrap().0);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with(&format!("CONNECT {target} ")));
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+            let mut io = BufReader::new(server.accept.accept(socket).await.unwrap());
+            io.write_all(b"* OK ready\r\n").await.unwrap();
+            for reply in [
+                "",
+                "* LIST () \"/\" \"INBOX\"\r\n",
+                "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n",
+            ] {
+                line.clear();
+                io.read_line(&mut line).await.unwrap();
+                let (tag, cmd) = line.split_once(' ').unwrap();
+                if reply.is_empty() {
+                    assert!(cmd.contains("second") && !cmd.contains("fixture"))
+                }
+                let response = if reply == "NO" {
+                    format!("{tag} NO denied\r\n")
+                } else {
+                    format!("{reply}{tag} OK done\r\n")
+                };
+                io.write_all(response.as_bytes()).await.unwrap();
+            }
+        };
+        let ((), (), one, two) = tokio::join!(
+            server.serve(false),
+            tunnel,
+            app.refresh(a, "INBOX"),
+            app.refresh(b, "INBOX")
+        );
+        one.unwrap();
+        two.unwrap();
+        drop(proxy);
+        assert_eq!(app.refresh(b, "INBOX").await, Err(Error::Proxy));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), server.listener.accept())
+                .await
+                .is_err()
+        );
+        let rows = app.list_messages(None, "INBOX", None).await.unwrap();
+        assert_eq!(rows.len(), 50);
+        assert!(rows.iter().all(|m| m.account == a));
+    })
+    .await
+    .unwrap()
+}
+#[test]
+fn hostile_parts() {
+    for name in [
+        "..\\x",
+        "/root",
+        "C:x",
+        "aux.txt",
+        "LPT1.pdf",
+        "file:stream",
+        "CON .txt",
+        "x\u{202e}txt",
+    ] {
+        assert_eq!(mail::safe_name(name), "attachment.bin");
+    }
+    let mut raw = "Content-Type: text/plain\r\n\r\nok".to_owned();
+    for i in 0..22 {
+        raw = format!(
+            "Content-Type: multipart/mixed; boundary=z{i}\r\n\r\n--z{i}\r\n{raw}\r\n--z{i}--\r\n"
+        );
+    }
+    assert_eq!(mail::plain(raw.as_bytes()), Err(Error::Limit));
+    assert!(
+        mail::plain(b"Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%%")
+            .is_err()
+    );
+}
+struct Staged {
+    data: Vec<u8>,
+    saved: Arc<Lock<Vec<u8>>>,
+    fail: bool,
+}
+impl std::io::Write for Staged {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.fail {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.data.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl SaveTarget for Staged {
+    fn commit(self) -> std::io::Result<()> {
+        *self.saved.lock().unwrap() = self.data;
+        Ok(())
+    }
+}
+#[tokio::test]
+async fn attachment_only_on_request() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsafe\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"../bad.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n--b--\r\n";
+    let reply = format!("* 1 FETCH (UID 3 BODY[] {{{}}}\r\n{raw})\r\n", raw.len());
+    let steps = [
+        ("EXAMINE \"INBOX\"", SELECT),
+        ("UID FETCH 3 (UID BODY.PEEK[])", reply.as_str()),
+    ];
+    assert_eq!(
+        s.exchange(&steps, app.get_message(1)).await.unwrap().trim(),
+        "safe"
+    );
+    let parts = app.list_attachments(1).await.unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].name, "attachment.bin");
+    assert_eq!(parts[0].size, 4);
+    assert_eq!(parts, app.list_attachments(1).await.unwrap());
+    let saved = Arc::new(Lock::new(vec![]));
+    let target = |fail| Staged {
+        data: vec![],
+        saved: saved.clone(),
+        fail,
+    };
+    assert_eq!(
+        s.exchange(&steps, app.save_attachment(1, parts[0].part, target(true)))
+            .await,
+        Err(Error::Storage)
+    );
+    assert!(saved.lock().unwrap().is_empty());
+    assert_eq!(
+        s.exchange(&steps, app.save_attachment(1, parts[0].part, target(false)))
+            .await,
+        Ok(4)
+    );
+    assert_eq!(*saved.lock().unwrap(), [0, 1, 2, 255]);
+    app.remove_account(1).await.unwrap();
+    assert!(app.0.store.parts(1).unwrap().is_none());
+}
+
+#[test]
+fn upgrade_v1_is_atomic() {
+    let f = Temp::new();
+    let db = rusqlite::Connection::open(&f.0).unwrap();
+    db.execute_batch(include_str!("schema.sql")).unwrap();
+    db.execute_batch("CREATE TABLE attachments(x)").unwrap();
+    assert!(Store::open(&f.0, Box::<Memory>::default()).is_err());
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+    db.execute_batch("DROP TABLE attachments").unwrap();
+    let _store = f.db();
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        2
+    );
 }

@@ -1,5 +1,7 @@
-//! Local-first read-only mailbox. All network operations require an account id.
+//! Local-first mailbox. All network operations require an account id.
 mod accounts;
+mod operations;
+pub use operations::*;
 mod mail;
 mod network;
 mod store;
@@ -96,8 +98,13 @@ enum Change {
         validity: u32,
         rows: Vec<Row>,
         total: u32,
+        upper: u32,
     },
-    Body(i64, String),
+
+    Flags(i64, Flags),
+    Moved(i64),
+    Content(i64, Option<String>, Vec<Attachment>),
+    Download(Vec<u8>),
 }
 
 type Completion = watch::Receiver<Option<Result<()>>>;
@@ -107,6 +114,7 @@ struct Job {
 }
 struct State {
     jobs: HashMap<i64, Job>,
+    gates: HashMap<i64, Arc<Mutex<()>>>,
     cancel: HashMap<i64, watch::Sender<bool>>,
     closed: bool,
 }
@@ -164,6 +172,7 @@ impl State {
             tx.closed().await;
         }
         self.jobs.remove(&id);
+        self.gates.remove(&id);
     }
 }
 impl Backend {
@@ -199,6 +208,7 @@ impl Backend {
             tls,
             state: Mutex::new(State {
                 jobs: HashMap::new(),
+                gates: HashMap::new(),
                 cancel: HashMap::new(),
                 closed: false,
             }),
@@ -255,7 +265,7 @@ impl Backend {
         let token = state.token(loc.account)?;
         drop(state);
         self.0
-            .run(loc.account, Request::Body(id, loc), token)
+            .run(loc.account, Request::Body(id, loc, None), token, None)
             .await?;
         self.cached_body(id).await
     }
@@ -307,6 +317,7 @@ impl Backend {
             job.done.clone()
         } else {
             let token = state.token(id)?;
+            let gate = state.gate(id);
             let (tx, done) = watch::channel(None);
             let core = self.0.clone();
             let folder = folder.to_owned();
@@ -318,7 +329,10 @@ impl Backend {
                 },
             );
             tokio::spawn(async move {
-                let result = core.run(id, Request::Page(folder), token).await;
+                let result = core
+                    .run(id, Request::Page(folder, None), token, Some(gate))
+                    .await
+                    .map(|_| ());
                 let mut state = core.state.lock().await;
                 if state
                     .jobs
@@ -358,21 +372,35 @@ impl Backend {
     }
 }
 enum Request {
-    Page(String),
-    Body(i64, Location),
+    Page(String, Option<Location>),
+    Body(i64, Location, Option<PartRequest>),
+    Edit(i64, Location, Edit),
 }
 impl Core {
-    async fn run(&self, id: i64, req: Request, mut token: watch::Receiver<bool>) -> Result<()> {
+    async fn run(
+        &self,
+        id: i64,
+        req: Request,
+        mut token: watch::Receiver<bool>,
+        gate: Option<Arc<Mutex<()>>>,
+    ) -> Result<Outcome> {
+        let _guard = if let Some(lock) = gate {
+            Some(
+                tokio::select! {biased; _=token.changed()=>return Err(Error::Cancelled), g=lock.lock_owned()=>g},
+            )
+        } else {
+            None
+        };
         let check = token.clone();
         let work = async {
             let slots = match req {
-                Request::Page(_) => &self.sync,
+                Request::Page(..) | Request::Edit(..) => &self.sync,
                 Request::Body(..) => &self.body,
             };
             let _slot = slots.acquire().await.map_err(|_| Error::Cancelled)?;
             let login = self.local(move |db| db.login(id)).await?;
             let mut result = self.fetch(&login, &req).await;
-            if result.as_ref().is_err_and(|e| e.retryable()) {
+            if !matches!(req, Request::Edit(..)) && result.as_ref().is_err_and(|e| e.retryable()) {
                 let jitter = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
@@ -390,7 +418,14 @@ impl Core {
         };
         // Once the SQL work starts, wait for its real result. Cancellation is
         // checked inside the transaction immediately before commit.
-        self.local(move |db| db.commit(&login, change, check)).await
+        let outcome = match change {
+            Change::Download(bytes) => return Ok(Outcome::Bytes(bytes)),
+            Change::Flags(_, flags) => Outcome::Flags(flags),
+            _ => Outcome::Done,
+        };
+        self.local(move |db| db.commit(&login, change, check))
+            .await?;
+        Ok(outcome)
     }
 }
 

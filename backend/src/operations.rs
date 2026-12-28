@@ -1,0 +1,169 @@
+use super::*;
+use std::io::Write;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub(crate) account: Option<i64>,
+    pub(crate) folder: String,
+    pub(crate) term: String,
+    pub(crate) before: (i64, i64),
+}
+#[derive(Debug)]
+pub struct Page {
+    pub messages: Vec<Message>,
+    pub next: Option<Cursor>,
+    pub envelopes: u64,
+    pub cached_bodies: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flags {
+    pub seen: bool,
+    pub starred: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub part: u32,
+    pub name: String,
+    pub media_type: String,
+    pub size: u64,
+}
+
+/// A trusted picker supplies a staged writer. Drop must discard uncommitted data.
+pub trait SaveTarget: Write + Send + 'static {
+    fn commit(self) -> std::io::Result<()>;
+}
+pub(super) enum Edit {
+    Seen(bool),
+    Starred(bool),
+    Trash,
+}
+#[derive(Clone, Copy)]
+pub(super) enum PartRequest {
+    List,
+    Save(u32),
+}
+pub(super) enum Outcome {
+    Done,
+    Flags(Flags),
+    Bytes(Vec<u8>),
+}
+
+impl State {
+    pub(super) fn gate(&mut self, id: i64) -> Arc<Mutex<()>> {
+        self.gates.entry(id).or_default().clone()
+    }
+}
+impl Backend {
+    /// An empty term lists the local folder. Unified queries cover INBOX only.
+    pub async fn search_local(
+        &self,
+        account: Option<i64>,
+        folder: &str,
+        term: &str,
+        cursor: Option<Cursor>,
+    ) -> Result<Page> {
+        if term.len() > 1024 || term.contains('\0') || (account.is_none() && folder != "INBOX") {
+            return Err(Error::Invalid);
+        }
+        let folder = folder.to_owned();
+        let term = term.to_owned();
+        if cursor
+            .as_ref()
+            .is_some_and(|c| c.account != account || c.folder != folder || c.term != term)
+        {
+            return Err(Error::Invalid);
+        }
+        self.0
+            .local(move |db| db.search(account, folder, term, cursor.map(|c| c.before)))
+            .await
+    }
+    async fn operation(
+        &self,
+        id: i64,
+        build: impl FnOnce(Location) -> Request,
+    ) -> Result<(Outcome, watch::Receiver<bool>)> {
+        let mut state = self.0.state.lock().await;
+        let loc = self.0.local(move |db| db.location(id)).await?;
+        let account = loc.account;
+        let token = state.token(account)?;
+        let gate = state.gate(account);
+        drop(state);
+        let outcome = self
+            .0
+            .run(account, build(loc), token.clone(), Some(gate))
+            .await?;
+        Ok((outcome, token))
+    }
+    /// Reconcile up to 50 UIDs preceding an existing message in its folder.
+    pub async fn load_older(&self, id: i64) -> Result<()> {
+        self.operation(id, |loc| Request::Page(loc.folder.clone(), Some(loc)))
+            .await?;
+        Ok(())
+    }
+    pub async fn set_flags(&self, id: i64, flag: MessageFlag, value: bool) -> Result<Flags> {
+        let edit = match flag {
+            MessageFlag::Seen => Edit::Seen(value),
+            MessageFlag::Starred => Edit::Starred(value),
+        };
+        match self
+            .operation(id, |loc| Request::Edit(id, loc, edit))
+            .await?
+            .0
+        {
+            Outcome::Flags(flags) => Ok(flags),
+            _ => Err(Error::Protocol),
+        }
+    }
+    pub async fn move_to_trash(&self, id: i64) -> Result<()> {
+        self.operation(id, |loc| Request::Edit(id, loc, Edit::Trash))
+            .await?;
+        Ok(())
+    }
+    pub async fn list_attachments(&self, id: i64) -> Result<Vec<Attachment>> {
+        if let Some(parts) = self.0.local(move |db| db.parts(id)).await? {
+            return Ok(parts);
+        }
+        self.operation(id, |loc| Request::Body(id, loc, Some(PartRequest::List)))
+            .await?;
+        self.0
+            .local(move |db| db.parts(id))
+            .await?
+            .ok_or(Error::Stale)
+    }
+    pub async fn save_attachment(
+        &self,
+        id: i64,
+        part: u32,
+        mut target: impl SaveTarget,
+    ) -> Result<u64> {
+        let (Outcome::Bytes(bytes), stop) = self
+            .operation(id, |loc| {
+                Request::Body(id, loc, Some(PartRequest::Save(part)))
+            })
+            .await?
+        else {
+            return Err(Error::Protocol);
+        };
+        tokio::task::spawn_blocking(move || {
+            for chunk in bytes.chunks(65536) {
+                if *stop.borrow() {
+                    return Err(Error::Cancelled);
+                }
+                target.write_all(chunk).map_err(|_| Error::Storage)?;
+            }
+            target.flush().map_err(|_| Error::Storage)?;
+            let cancelled = stop.borrow();
+            if *cancelled {
+                return Err(Error::Cancelled);
+            }
+            target.commit().map_err(|_| Error::Storage)?;
+            Ok(bytes.len() as u64)
+        })
+        .await
+        .map_err(|_| Error::Storage)?
+    }
+}
+pub enum MessageFlag {
+    Seen,
+    Starred,
+}
