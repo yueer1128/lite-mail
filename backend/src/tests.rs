@@ -154,7 +154,7 @@ fn pages_and_validity() {
     let id = a[0].id;
     db.commit(
         &login,
-        Change::Content(id, Some("test".into()), vec![]),
+        Change::Content(id, Some("test".into()), vec![], ThreadHeaders::default()),
         token(),
     )
     .unwrap();
@@ -200,7 +200,7 @@ fn baseline() {
             for id in 1..=200 {
                 db.commit(
                     &login,
-                    Change::Content(id, Some("x".repeat(4096)), vec![]),
+                    Change::Content(id, Some("x".repeat(4096)), vec![], ThreadHeaders::default()),
                     token(),
                 )
                 .unwrap();
@@ -410,7 +410,12 @@ async fn unified_search_and_removal() {
     let mid = two.messages[0].id;
     db.commit(
         &db.login(a).unwrap(),
-        Change::Content(mid, Some("摘要 Lite%_!".into()), vec![]),
+        Change::Content(
+            mid,
+            Some("摘要 Lite%_!".into()),
+            vec![],
+            ThreadHeaders::default(),
+        ),
         token(),
     )
     .unwrap();
@@ -811,6 +816,8 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        2
+        3
     );
 }
+
+mod sending;

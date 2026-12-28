@@ -1,6 +1,6 @@
 # Lite-Mail 后端技术栈与实施指南
 
-**状态**　Windows 首版 · 已实现阶段 2 多账号与日常操作后端，第 10 节记录本地验证结果和剩余风险
+**状态**　Windows 首版 · 已实现阶段 3 发信与恢复后端，第 10 节记录本地验证结果和剩余风险
 
 **阶段 0 初始任务（已完成）**　先读第 1、2、3、10 节，只执行阶段 0。用本地模拟服务证明候选邮件库能走指定代理、验证 TLS 并在断线后安全重连。提交可重复运行的测试、选型记录和未验证项。不要生成前端、接入真实邮箱或一次性铺开全部模块。
 
@@ -335,8 +335,42 @@ cargo test --release --lib --offline --locked baseline -- --ignored --nocapture
 
 ### 阶段 3 · 发信与恢复
 
-- [ ] 完成草稿、纯文本写信、回复、转发和附件，验证身份隔离、重复点击和未知结果。
-- [ ] 对外提供稳定的用例及错误契约。无需真实前端即可完成收信到模拟发信的集成测试。
+- [x] 完成草稿、纯文本写信、回复、转发和附件，验证身份隔离、重复点击和未知结果。
+- [x] 对外提供稳定的用例及错误契约。无需真实前端即可完成收信到模拟发信的集成测试。
+
+#### 阶段 3 使用与恢复
+
+- 在 `backend/src/outbox.rs` 查看公开类型。用 `Draft::new()` 写纯文本，填写 to、cc、bcc、subject、text 和 files。文件由可信选择器读为 `DraftFile { name, bytes }`，不接受路径。限制 100 个收件地址、2 MiB 文本、32 个附件合计 16 MiB，编码后整封最多 25 MiB。当前仅支持 ASCII 邮箱地址，发件人固定为草稿所属账号地址。重复地址或含控制字符的主题会被拒绝。
+- `reply(account, message)` 和 `forward(account, message)` 返回待编辑草稿。回复优先使用 Reply-To，保留合法父邮件 ID 和最近最多 20 个引用 ID。转发只引用纯文本和原发件人、主题，收件人和附件默认留空。旧版已缓存正文没有引用头时，回复使用信封发件人，无法补全线程。
+- `save_draft(account, None, draft)` 返回带账号、ID、版本的 DraftKey。更新须传上次的 Some(key)。离线用 `list_drafts`、`get_draft`、`discard_draft`。版本过期或已冻结时返回 DRAFT_CONFLICT。有草稿时 `remove_account` 返回 DRAFTS_PRESENT，核对清单后调用 `remove_with_drafts(account, keys)`，清单变化时须重新核对。移除仅清理本地数据，包括提交记录。
+- 用户确认发送后调用一次 `new_operation()`，将结果交给 `submit_draft(key, operation)`。SQLite 版本 3 原子保存发件身份、收件人、Message-ID、完整 MIME 和 sending 状态，再发起连接。按操作 ID 和草稿版本双重去重，同版本换编号仍返回原报告。使用返回报告的操作 ID 调用 `send_status`，重启可用 `list_submissions(account)` 查询。全局一次处理一个提交，网络阶段限时 90 秒。取消刷新不会中断发送，切换账号配置、移除和退出会取消并等待结果写入。
+- `SendReport` 包含状态、阶段、逐收件人结果、RCPT 响应码和脱敏错误码。已登记的提交即使失败也可能正常返回报告，调用方须检查 state 和 recipients。准备阶段错误由 `Error::code()`、`description()` 和 `retryable()` 描述。发信没有自动重试。
+- SMTP 走账号既有路由与隐式 TLS，验证主机名后才允许 AUTH PLAIN 或 LOGIN。使用 lettre 编码 MIME、发出命令并处理正文。发送正文前先记录各收件人的拒绝结果。最终 250 表示 accepted，仅表示服务器已接受，拒绝的地址仍单独列出。已接受的草稿移出列表，部分失败时只向被拒地址另建邮件。明确拒绝或正文开始前失败为 failed，保留草稿，修改版本后可重新确认发送。
+- 正文开始后丢失确认或启动时发现遗留 sending 均按 unknown 处理，错误码 SEND_UNKNOWN。先核对服务端已发送文件夹，不自动补发。保留本地快照，不自动追加远端已发送副本。
+
+#### 阶段 3 复现与实测
+
+沿用阶段 0 的 Windows x64 GNU 环境，在 `backend` 运行。首次拉取新增依赖可先执行 `cargo fetch --locked`。
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --offline --locked -- -D warnings
+cargo test --workspace --offline --locked
+cargo test --release --lib --offline --locked baseline -- --ignored --nocapture
+```
+
+格式和 Clippy 通过。默认 17 项后端测试及 9 项回环测试通过。Release 基线单独通过，系统凭据库测试本轮未重跑。`src/tests/sending.rs` 从模拟 IMAP 拉取信封与原文，生成回复并提交给模拟 TLS SMTP。验证跨账号限制、引用头、密送隐藏、二进制附件、部分拒绝、并发重复点击、明确拒绝、草稿重启与移除确认。模拟服务收完正文后断开，重启后再次提交未建立第二条连接。另以已提交的 sending 事务模拟崩溃，重开后为 unknown。验证取消刷新不影响发送，握手期间退出记录为未提交。
+
+同阶段 1 的 3 账号、5,000 封信封、200 封缓存正文，重开各测 30 次。数据库 1,683,456 字节，Release 单元测试宿主 12,485,613 字节。仅计本地存储方法，不含网络、发信及桌面启动。
+
+| 本地操作 | 首次 | 中位数 | P95 |
+|---|---:|---:|---:|
+| 最近 50 条统一列表 | 280 µs | 85.5 µs | 219 µs |
+| 单封缓存正文 | 58 µs | 31 µs | 58 µs |
+
+lettre 0.11.27（MIT）改为正式依赖，关闭默认功能，启用 smtp-transport、tokio1 和 builder。新增直接依赖 serde 1.0.230（derive）、serde_json 1.0.157。锁文件新增 email-encoding 0.4.4、httpdate 1.0.4、quoted_printable 0.5.2，最后一项为 0BSD，其余为 MIT 或 Apache-2.0。默认 normal + build 去重含本库 127 项。
+
+**限制与未验证项**　每个数据库应只打开一个后端实例。草稿、附件与提交快照以明文保存在 SQLite，尚无自动清理策略。SMTP 587 在实现强制 STARTTLS 前返回 UNSUPPORTED。未接入真实邮箱，未验证服务商已发送副本行为、实际断电恢复、独立 DNS/IPv6 抓包、长期空闲与整机指标。桌面文件选择、IPC、HTML 隔离和服务商兼容留到阶段 4。
 
 ### 阶段 4 · 联调与兼容
 

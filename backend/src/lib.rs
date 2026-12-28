@@ -1,7 +1,10 @@
 //! Local-first mailbox. All network operations require an account id.
 mod accounts;
 mod operations;
+mod outbox;
+mod smtp;
 pub use operations::*;
+pub use outbox::*;
 mod mail;
 mod network;
 mod store;
@@ -30,6 +33,10 @@ pub enum Error {
     Unsupported,
     Cancelled,
     Protocol,
+    DraftConflict,
+    DraftsPresent,
+    SendUnknown,
+    SendRejected,
     Timeout,
 }
 pub type Result<T> = std::result::Result<T, Error>;
@@ -49,8 +56,36 @@ impl Error {
             Self::Limit => "CONTENT_LIMIT",
             Self::Unsupported => "UNSUPPORTED",
             Self::Cancelled => "CANCELLED",
+            Self::DraftConflict => "DRAFT_CONFLICT",
+            Self::DraftsPresent => "DRAFTS_PRESENT",
+            Self::SendUnknown => "SEND_UNKNOWN",
+            Self::SendRejected => "SEND_REJECTED",
             Self::Protocol => "PROTOCOL",
             Self::Timeout => "TIMEOUT",
+        }
+    }
+    /// Safe for display. Never expose an underlying protocol or database response.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Invalid => "请检查账号、收件地址、主题和附件。",
+            Self::Storage => "无法读写本地数据，请检查空间和访问权限。",
+            Self::Vault => "请解锁系统凭据库。",
+            Self::Offline => "无法连接邮件服务器，请检查网络。",
+            Self::Proxy => "无法连接代理，请检查代理配置。",
+            Self::Blocked => "当前网络策略或正在进行的操作阻止了请求。",
+            Self::Tls => "无法验证服务器身份，请检查域名、证书和系统时间。",
+            Self::Auth => "请检查登录名和授权码。",
+            Self::NotCached => "本地尚无缓存，请联网获取。",
+            Self::Stale => "账号或邮件已失效，请刷新列表。",
+            Self::Limit => "内容超过大小或数量限制。",
+            Self::Unsupported => "当前服务器或邮件格式不支持此操作。",
+            Self::Cancelled => "操作已取消。",
+            Self::Protocol => "邮件服务器响应异常。",
+            Self::Timeout => "请求超时，请检查网络。",
+            Self::DraftConflict => "草稿版本已变化或已提交，请重新读取。",
+            Self::DraftsPresent => "请先核对未清理的草稿，再确认移除账号。",
+            Self::SendUnknown => "发送结果未知，请先检查已发送文件夹，避免重复发送。",
+            Self::SendRejected => "服务器拒绝了提交，请核对收件人和发送限制。",
         }
     }
     pub fn retryable(self) -> bool {
@@ -103,7 +138,7 @@ enum Change {
 
     Flags(i64, Flags),
     Moved(i64),
-    Content(i64, Option<String>, Vec<Attachment>),
+    Content(i64, Option<String>, Vec<Attachment>, ThreadHeaders),
     Download(Vec<u8>),
 }
 
@@ -116,6 +151,7 @@ struct State {
     jobs: HashMap<i64, Job>,
     gates: HashMap<i64, Arc<Mutex<()>>>,
     cancel: HashMap<i64, watch::Sender<bool>>,
+    send_cancel: HashMap<i64, watch::Sender<bool>>,
     closed: bool,
 }
 struct Core {
@@ -125,6 +161,7 @@ struct Core {
     state: Mutex<State>,
     sync: Semaphore,
     body: Semaphore,
+    sending: Semaphore,
     parse: Arc<Semaphore>,
 }
 pub struct Backend(Arc<Core>);
@@ -166,7 +203,24 @@ impl State {
             .or_insert_with(|| watch::channel(false).0)
             .subscribe())
     }
+    fn send_token(&mut self, id: i64) -> Result<watch::Receiver<bool>> {
+        if self.closed {
+            return Err(Error::Cancelled);
+        }
+        Ok(self
+            .send_cancel
+            .entry(id)
+            .or_insert_with(|| watch::channel(false).0)
+            .subscribe())
+    }
     async fn stop(&mut self, id: i64) {
+        if let Some(tx) = self.send_cancel.remove(&id) {
+            tx.send_replace(true);
+            tx.closed().await;
+        }
+        self.stop_reads(id).await;
+    }
+    async fn stop_reads(&mut self, id: i64) {
         if let Some(tx) = self.cancel.remove(&id) {
             tx.send_replace(true);
             tx.closed().await;
@@ -210,10 +264,12 @@ impl Backend {
                 jobs: HashMap::new(),
                 gates: HashMap::new(),
                 cancel: HashMap::new(),
+                send_cancel: HashMap::new(),
                 closed: false,
             }),
             sync: Semaphore::new(2),
             body: Semaphore::new(1),
+            sending: Semaphore::new(1),
             parse: Arc::new(Semaphore::new(1)),
         }))
     }
@@ -354,17 +410,18 @@ impl Backend {
     }
     /// Cancels all pending network reads for this account, including periodic work.
     pub async fn cancel_refresh(&self, id: i64) {
-        self.0.state.lock().await.stop(id).await;
+        self.0.state.lock().await.stop_reads(id).await;
     }
     pub async fn shutdown(&self) {
         let mut state = self.0.state.lock().await;
         state.closed = true;
-        let signals = std::mem::take(&mut state.cancel);
-        for signal in signals.values() {
+        let mut signals: Vec<_> = state.cancel.drain().map(|(_, tx)| tx).collect();
+        signals.extend(state.send_cancel.drain().map(|(_, tx)| tx));
+        for signal in &signals {
             signal.send_replace(true);
         }
         drop(state);
-        for signal in signals.values() {
+        for signal in &signals {
             signal.closed().await;
         }
         let _db = self.0.db.acquire().await;

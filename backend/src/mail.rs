@@ -53,7 +53,7 @@ fn check_parts(
 #[cfg(test)]
 pub(super) fn plain(raw: &[u8]) -> Result<String> {
     match content(raw, 0, None)? {
-        Change::Content(_, Some(text), _) => Ok(text),
+        Change::Content(_, Some(text), _, _) => Ok(text),
         _ => Err(Error::Protocol),
     }
 }
@@ -410,8 +410,18 @@ fn content(raw: &[u8], id: i64, request: Option<PartRequest>) -> Result<Change> 
         });
     }
     match request {
-        None => Ok(Change::Content(id, Some(extract_text(&msg)?), parts)),
-        Some(PartRequest::List) => Ok(Change::Content(id, None, parts)),
+        None => Ok(Change::Content(
+            id,
+            Some(extract_text(&msg)?),
+            parts,
+            ThreadHeaders::from_mail(&msg),
+        )),
+        Some(PartRequest::List) => Ok(Change::Content(
+            id,
+            None,
+            parts,
+            ThreadHeaders::from_mail(&msg),
+        )),
         Some(PartRequest::Save(_)) => Err(Error::Stale),
     }
 }

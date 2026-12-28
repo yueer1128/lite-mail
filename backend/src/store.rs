@@ -1,4 +1,5 @@
 use super::*;
+mod outgoing;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Mutex;
 
@@ -39,7 +40,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1 | 2 => {}
+            1..=3 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -48,6 +49,13 @@ impl Store {
             part INTEGER NOT NULL,name TEXT NOT NULL,media TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(message,part));
             PRAGMA user_version=2;")?;
         }
+        if version < 3 {
+            tx.execute_batch(include_str!("outgoing.sql"))?;
+        }
+        tx.execute(
+            "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
+            [],
+        )?;
         tx.commit()?;
         let store = Self {
             db: Mutex::new(db),
@@ -110,8 +118,14 @@ impl Store {
         Ok(id)
     }
     pub fn remove(&self, id: i64) -> Result<()> {
+        self.remove_confirmed(id, &[])
+    }
+    pub fn remove_confirmed(&self, id: i64, confirmed: &[DraftKey]) -> Result<()> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
+        if Self::keys(&tx, id)? != confirmed {
+            return Err(Error::DraftsPresent);
+        }
         tx.execute(
             "INSERT OR IGNORE INTO cleanup SELECT credential FROM accounts WHERE id=?",
             [id],
@@ -332,7 +346,7 @@ impl Store {
         }
         match change {
             Change::Download(_) => return Err(Error::Protocol),
-            Change::Content(mid, text, parts) => {
+            Change::Content(mid, text, parts, headers) => {
                 if tx.execute(
                     "INSERT OR REPLACE INTO inspected SELECT id FROM messages WHERE id=? AND account=?",
                     params![mid,id],
@@ -343,6 +357,13 @@ impl Store {
                         params![mid, text],
                     )?;
                 }
+                tx.execute(
+                    "INSERT OR REPLACE INTO threading VALUES(?,?)",
+                    params![
+                        mid,
+                        serde_json::to_string(&headers).map_err(|_| Error::Storage)?
+                    ],
+                )?;
                 for part in parts {
                     tx.execute(
                         "INSERT INTO attachments VALUES(?,?,?,?,?)",
