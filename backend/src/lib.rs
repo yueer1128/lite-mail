@@ -5,7 +5,9 @@ mod outbox;
 mod smtp;
 pub use operations::*;
 pub use outbox::*;
+mod integration;
 mod mail;
+pub use integration::*;
 mod network;
 mod store;
 use accounts::Vault;
@@ -33,6 +35,7 @@ pub enum Error {
     Unsupported,
     Cancelled,
     Protocol,
+    AccountExists,
     DraftConflict,
     DraftsPresent,
     SendUnknown,
@@ -56,6 +59,7 @@ impl Error {
             Self::Limit => "CONTENT_LIMIT",
             Self::Unsupported => "UNSUPPORTED",
             Self::Cancelled => "CANCELLED",
+            Self::AccountExists => "ACCOUNT_EXISTS",
             Self::DraftConflict => "DRAFT_CONFLICT",
             Self::DraftsPresent => "DRAFTS_PRESENT",
             Self::SendUnknown => "SEND_UNKNOWN",
@@ -82,6 +86,7 @@ impl Error {
             Self::Cancelled => "操作已取消。",
             Self::Protocol => "邮件服务器响应异常。",
             Self::Timeout => "请求超时，请检查网络。",
+            Self::AccountExists => "此邮箱已添加，请选择已有账号。",
             Self::DraftConflict => "草稿版本已变化或已提交，请重新读取。",
             Self::DraftsPresent => "请先核对未清理的草稿，再确认移除账号。",
             Self::SendUnknown => "发送结果未知，请先检查已发送文件夹，避免重复发送。",
@@ -241,6 +246,9 @@ impl Backend {
         })
         .await
         .map_err(|_| Error::Storage)??;
+        Ok(Self::new(store, Self::tls_connector()?))
+    }
+    fn tls_connector() -> Result<TlsConnector> {
         let roots =
             rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         #[expect(
@@ -253,7 +261,7 @@ impl Backend {
             .map_err(|_| Error::Tls)?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        Ok(Self::new(store, Arc::new(tls).into()))
+        Ok(Arc::new(tls).into())
     }
     fn new(store: Store, tls: TlsConnector) -> Self {
         Self(Arc::new(Core {

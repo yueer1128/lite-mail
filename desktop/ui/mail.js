@@ -1,0 +1,186 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const invoke = window.__TAURI__.core.invoke;
+const dialog = document.querySelector("dialog"), form = document.querySelector("form");
+const article = document.querySelector("article");
+const system = matchMedia("(prefers-color-scheme:dark)");
+let theme = 0, accounts = [], account = null, current = null, next = null;
+let generation = 0, reading = 0, timer, busy = false;
+const address = id => accounts.find(a => a.account_id === id)?.address || "";
+const fmt = seconds => new Date(seconds * 1000).toLocaleString("zh-CN",{dateStyle:"short",timeStyle:"short"});
+const why = error => error?.message || "操作未完成，请重试。";
+function node(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  return el;
+}
+function applyTheme(){
+  document.documentElement.dataset.theme = theme === 2 || (!theme && system.matches) ? "dark" : "light";
+  $("theme").textContent = ["跟随系统","浅色模式","深色模式"][theme];
+}
+$("theme").onclick = () => {theme=(theme+1)%3; applyTheme()};
+system.onchange=applyTheme;
+applyTheme();
+function showEmpty(title, guide){
+  current=null;
+  reading++;
+  document.body.classList.remove("reading");
+  article.hidden=true;
+  $("empty").hidden=false;
+  $("text").textContent="";
+  $("hint").textContent=title;
+  $("guide").textContent=guide;
+  $("start").hidden=accounts.length!==0;
+}
+function renderAccounts(){
+  $("accounts").replaceChildren();
+  $("all").setAttribute("aria-pressed",String(account===null));
+  for (const a of accounts){
+    const button=node("button","","");
+    button.append(node("span","crop",a.address));
+    if(a.unread!==null)button.append(node("small","",a.unread));
+    button.title=a.address+" · "+a.route+" · "+(a.last_refresh===null?"尚未同步":"本地未读 "+a.unread+" · 上次同步 "+fmt(a.last_refresh));
+    button.setAttribute("aria-pressed",String(account===a.account_id));
+    button.onclick=()=>choose(a.account_id);
+    $("accounts").append(button);
+  }
+  $("scope").textContent=address(account)||"所有收件箱";
+  $("refresh").disabled=busy||!accounts.length;
+  $("search").disabled=!accounts.length;
+}
+function choose(id){
+  clearTimeout(timer);
+  account=id;
+  $("search").value="";
+  $("notice").textContent="";
+  renderAccounts();
+  list();
+}
+function row(m){
+  const sender=m.sender||"未知发件人";
+  const el=node("button","row"+(m.seen?"":" unread"),"");
+  el.dataset.mid=m.id;
+  const color=Array.from(sender).reduce((a,c)=>(a*31+c.codePointAt(0))%5,0);
+  el.append(node("span","avatar c"+color,Array.from(sender)[0].toUpperCase()),
+    node("span","sender crop",sender),node("span","date",fmt(m.timestamp_s)),
+    node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
+    node("span","info crop",(m.seen?"已读":"未读")+" · "+address(m.account_id)));
+  el.onclick=()=>openBody(m,el,false);
+  return el;
+}
+async function list(append=false){
+  const seq=++generation, term=$("search").value.trim();
+  $("more").hidden=true;
+  if(!append){
+    next=null;
+    $("rows").replaceChildren();
+    $("scroll").scrollTop=0;
+    showEmpty("选择一封邮件","预览不会自动标为已读，远程图片已阻止。");
+  }
+  if(!accounts.length){
+    $("coverage").textContent="尚未添加邮箱";
+    showEmpty("欢迎使用 Lite Mail","添加 QQ 邮箱后，收件箱将缓存在这台电脑上。");
+    return;
+  }
+  try{
+    const page=await invoke("messages",{account,term,before:next});
+    if(seq!==generation)return;
+    $("coverage").textContent="本地 "+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
+    const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
+    for(const item of page.items)if(!seen.has(item.id))$("rows").append(row(item));
+    next=page.next;
+    $("more").hidden=!next;
+    if(!$("rows").childElementCount){
+      const synced=accounts.filter(a=>!account||a.account_id===account).every(a=>a.last_refresh!==null);
+      showEmpty(term?"未找到匹配邮件":synced?"收件箱为空":"尚无本地缓存",
+        term?"仅搜索本地发件人、主题和已缓存正文。":"点击刷新可联网同步收件箱。");
+    }
+  }catch(e){if(seq===generation)$("notice").textContent=why(e)}
+}
+async function openBody(m,el,download){
+  const seq=++reading;
+  current?.removeAttribute("aria-current");
+  current=el;
+  el.setAttribute("aria-current","true");
+  document.body.classList.add("reading");
+  $("empty").hidden=true;
+  article.hidden=false;
+  article.scrollTop=0;
+  $("subject").textContent=m.subject||"无主题";
+  $("author").textContent=m.sender||"未知发件人";
+  $("meta").textContent=address(m.account_id)+" · "+fmt(m.timestamp_s);
+  $("text").textContent=download?"正在下载正文…":"正在读取本地缓存…";
+  $("download").hidden=true;
+  try{
+    const text=await invoke("body",{message:m.id,download});
+    if(seq===reading)$("text").textContent=text;
+  }catch(e){
+    if(seq!==reading)return;
+    $("text").textContent=e.code==="UNSUPPORTED"?"没有可安全显示的纯文本正文。":why(e);
+    $("download").hidden=e.code!=="NOT_CACHED"&&!e.retryable;
+    $("download").onclick=()=>openBody(m,el,true);
+  }
+}
+async function sync(ids){
+  if(busy)return;
+  busy=true;
+  $("refresh").disabled=true;
+  $("add").disabled=true;
+  $("notice").textContent="正在同步收件箱…";
+  try{
+    const failures=[];
+    await Promise.all(ids.map(async id=>{
+      try{await invoke("refresh",{account:id})}
+      catch(e){failures.push(address(id)+" · "+why(e))}
+    }));
+    accounts=await invoke("inboxes");
+    $("notice").textContent=failures.join(" / ");
+    if(failures.length<ids.length && (!account||ids.includes(account)))await list();
+  }catch(e){$("notice").textContent=why(e)}
+  finally{busy=false;$("add").disabled=false;renderAccounts()}
+}
+$("refresh").onclick=()=>sync(account?[account]:accounts.map(a=>a.account_id));
+$("more").onclick=()=>list(true);
+$("back").onclick=()=>document.body.classList.remove("reading");
+$("all").onclick=()=>choose(null);
+$("search").oninput=e=>{
+  clearTimeout(timer);
+  if(!e.isComposing)timer=setTimeout(()=>list(),180);
+};
+$("add").onclick=$("start").onclick=()=>{if(!busy)dialog.showModal()};
+$("cancel").onclick=()=>dialog.close();
+const fields=form.elements;
+function updateProxy(){
+  const direct=fields.mode.value==="direct";
+  $("proxyLine").hidden=direct;
+  fields.proxy.required=!direct;
+  if(direct)fields.proxy.value="";
+}
+fields.mode.onchange=updateProxy;
+dialog.onclose=()=>{form.reset();updateProxy();$("problem").textContent=""};
+dialog.oncancel=e=>{if($("save").disabled)e.preventDefault()};
+form.onsubmit=async e=>{
+  e.preventDefault();
+  if($("save").disabled)return;
+  $("save").disabled=$("cancel").disabled=true;
+  $("problem").textContent="";
+  try{
+    const call=invoke("add_qq",Object.fromEntries(new FormData(form)));
+    fields.code.value="";
+    const id=await call;
+    dialog.close();
+    accounts=await invoke("inboxes");
+    choose(id);
+    await sync([id]);
+  }catch(e){$(dialog.open?"problem":"notice").textContent=why(e)}
+  finally{fields.code.value="";$("save").disabled=$("cancel").disabled=false}
+};
+(async()=>{
+  try{
+    accounts=await invoke("inboxes");
+    renderAccounts();
+    await list();
+    document.body.dataset.ready="true";
+  }catch(e){$("hint").textContent="无法打开本地邮箱";$("notice").textContent=why(e)}
+})();

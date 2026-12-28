@@ -821,3 +821,52 @@ fn upgrade_v1_is_atomic() {
 }
 
 mod sending;
+
+#[tokio::test]
+async fn qq_onboarding_and_local_summary() {
+    let f = Temp::new();
+    let server = Server::new().await;
+    let app = Backend::new(f.db(), server.tls.clone());
+    let proxy = Route::Socks("127.0.0.1:1080".parse().unwrap());
+    assert_eq!(
+        app.add_qq("fixture@qq.com.test".into(), proxy, "dummy".into())
+            .await,
+        Err(Error::Invalid)
+    );
+    let id = app
+        .add_qq("fixture@qq.com".into(), proxy, "dummy".into())
+        .await
+        .unwrap();
+    let login = app.0.store.login(id).unwrap();
+    assert_eq!(
+        (login.config.imap_host.as_str(), login.config.imap_port),
+        ("imap.qq.com", 993)
+    );
+    assert_eq!(
+        (login.config.smtp_host.as_str(), login.config.smtp_port),
+        ("smtp.qq.com", 465)
+    );
+    assert!(
+        app.inbox_summaries().await.unwrap()[0]
+            .last_refresh
+            .is_none()
+    );
+    app.0.store.commit(&login, page(42, 55), token()).unwrap();
+    assert_eq!(
+        app.add_qq("FIXTURE@qq.com".into(), Route::Direct, "different".into())
+            .await,
+        Err(Error::AccountExists)
+    );
+    let same = app.0.store.login(id).unwrap();
+    assert_eq!(same.config.route, proxy);
+    assert_eq!(same.version, 1);
+    assert!(same.password.as_str() == "dummy");
+    drop(app);
+    let app = Backend::new(f.db(), server.tls.clone());
+    let summaries = app.inbox_summaries().await.unwrap();
+    let inbox = &summaries[0];
+    assert_eq!((inbox.cached, inbox.unread), (55, 55));
+    assert!(inbox.last_refresh.is_some());
+    assert!(matches!(app.0.store.login(id), Err(Error::Auth)));
+    app.shutdown().await;
+}

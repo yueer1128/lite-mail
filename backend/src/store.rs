@@ -188,6 +188,40 @@ impl Store {
             password: self.vault.read(&key)?,
         })
     }
+    pub fn summaries(&self) -> Result<Vec<InboxSummary>> {
+        let db = self.lock()?;
+        let mut q = db.prepare(
+            "SELECT a.id,a.address,a.version,a.route,f.refreshed,count(m.id),
+            coalesce(sum(m.seen=0),0) FROM accounts a
+            LEFT JOIN folders f ON a.id=f.account AND f.name='INBOX'
+            LEFT JOIN messages m ON m.account=a.id AND m.folder='INBOX'
+            GROUP BY a.id ORDER BY a.id",
+        )?;
+        q.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .map(|row| {
+            let (account, address, version, route, last_refresh, cached, unread) = row?;
+            Ok(InboxSummary {
+                account,
+                address,
+                version,
+                route: decode(route)?,
+                last_refresh,
+                cached,
+                unread,
+            })
+        })
+        .collect()
+    }
     pub fn folders(&self, id: i64) -> Result<Vec<String>> {
         let db = self.lock()?;
         let mut q = db.prepare("SELECT name FROM folders WHERE account=? ORDER BY name")?;

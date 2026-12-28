@@ -1,0 +1,226 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use lite_mail::{Backend, Cursor, Error, Route};
+use serde::Serialize;
+use std::{collections::VecDeque, sync::Mutex};
+use tauri::{Manager, State, WebviewWindowBuilder, webview::NewWindowResponse};
+
+struct Desktop {
+    backend: Backend,
+    cursors: Mutex<VecDeque<(String, Cursor)>>,
+}
+#[derive(Serialize, Debug)]
+struct Failure {
+    code: &'static str,
+    message: &'static str,
+    retryable: bool,
+}
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Self {
+            code: e.code(),
+            message: e.description(),
+            retryable: e.retryable(),
+        }
+    }
+}
+type Reply<T> = Result<T, Failure>;
+fn id(s: &str) -> Reply<i64> {
+    let n = s.parse::<i64>().map_err(|_| Error::Invalid)?;
+    if n <= 0 || s != n.to_string() {
+        return Err(Error::Invalid.into());
+    }
+    Ok(n)
+}
+#[derive(Serialize)]
+struct Inbox {
+    account_id: String,
+    address: String,
+    version: String,
+    route: &'static str,
+    last_refresh: Option<i64>,
+    cached: u64,
+    unread: Option<u64>,
+}
+#[tauri::command]
+async fn inboxes(app: State<'_, Desktop>) -> Reply<Vec<Inbox>> {
+    Ok(app
+        .backend
+        .inbox_summaries()
+        .await?
+        .into_iter()
+        .map(|a| Inbox {
+            account_id: a.account.to_string(),
+            address: a.address,
+            version: a.version.to_string(),
+            route: match a.route {
+                Route::Direct => "direct",
+                Route::Socks(_) => "socks5",
+                Route::Http(_) => "http_connect",
+            },
+            last_refresh: a.last_refresh,
+            cached: a.cached,
+            unread: a.last_refresh.map(|_| a.unread),
+        })
+        .collect())
+}
+#[derive(Serialize)]
+struct Envelope {
+    id: String,
+    account_id: String,
+    timestamp_s: i64,
+    sender: String,
+    subject: String,
+    seen: bool,
+    starred: bool,
+    size_bytes: u32,
+    cached: bool,
+}
+#[derive(Serialize)]
+struct Page {
+    items: Vec<Envelope>,
+    next: Option<String>,
+    envelopes: u64,
+    cached_bodies: u64,
+}
+#[tauri::command]
+async fn messages(
+    app: State<'_, Desktop>,
+    account: Option<String>,
+    term: String,
+    before: Option<String>,
+) -> Reply<Page> {
+    let account = account.as_deref().map(id).transpose()?;
+    let cursor = if let Some(token) = before {
+        let cache = app.cursors.lock().map_err(|_| Error::Storage)?;
+        Some(
+            cache
+                .iter()
+                .find(|(k, _)| k == &token)
+                .ok_or(Error::Stale)?
+                .1
+                .clone(),
+        )
+    } else {
+        None
+    };
+    let page = app
+        .backend
+        .search_local(account, "INBOX", &term, cursor)
+        .await?;
+    let next = if let Some(c) = page.next {
+        let token = app.backend.new_operation().await?;
+        let mut cache = app.cursors.lock().map_err(|_| Error::Storage)?;
+        if cache.len() >= 64 {
+            cache.pop_front();
+        }
+        cache.push_back((token.clone(), c));
+        Some(token)
+    } else {
+        None
+    };
+    Ok(Page {
+        items: page
+            .messages
+            .into_iter()
+            .map(|m| Envelope {
+                id: m.id.to_string(),
+                account_id: m.account.to_string(),
+                timestamp_s: m.timestamp,
+                sender: m.sender,
+                subject: m.subject,
+                seen: m.seen,
+                starred: m.starred,
+                size_bytes: m.size,
+                cached: m.cached,
+            })
+            .collect(),
+        next,
+        envelopes: page.envelopes,
+        cached_bodies: page.cached_bodies,
+    })
+}
+#[tauri::command]
+async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply<String> {
+    let mid = id(&message)?;
+    Ok(if download {
+        app.backend.get_message(mid).await?
+    } else {
+        app.backend.cached_body(mid).await?
+    })
+}
+#[tauri::command]
+async fn refresh(app: State<'_, Desktop>, account: String) -> Reply<()> {
+    Ok(app.backend.refresh(id(&account)?, "INBOX").await?)
+}
+#[tauri::command]
+async fn add_qq(
+    app: State<'_, Desktop>,
+    address: String,
+    code: String,
+    mode: String,
+    proxy: String,
+) -> Reply<String> {
+    let endpoint = || proxy.parse().map_err(|_| Error::Invalid);
+    let route = match mode.as_str() {
+        "direct" if proxy.is_empty() => Route::Direct,
+        "socks5" => Route::Socks(endpoint()?),
+        "http_connect" => Route::Http(endpoint()?),
+        _ => return Err(Error::Invalid.into()),
+    };
+    Ok(app.backend.add_qq(address, route, code).await?.to_string())
+}
+fn allowed(url: &tauri::Url) -> bool {
+    url.origin().ascii_serialization() == "http://tauri.localhost"
+        && matches!(url.path(), "/" | "/index.html")
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let backend = tauri::async_runtime::block_on(Backend::open())
+                .map_err(|e| std::io::Error::other(e.description()))?;
+            app.manage(Desktop {
+                backend,
+                cursors: Mutex::default(),
+            });
+            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_navigation(allowed)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            inboxes, messages, body, refresh, add_qq
+        ])
+        .build(tauri::generate_context!())
+        .expect("desktop initialization")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(app.state::<Desktop>().backend.shutdown())
+            }
+        });
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn boundaries() {
+        assert_eq!(id("9007199254740993").unwrap(), 9007199254740993);
+        for bad in ["-1", "0", "01", "1.1", " 2", "18446744073709551616"] {
+            assert!(id(bad).is_err())
+        }
+        assert!(allowed(&"http://tauri.localhost/".parse().unwrap()));
+        for bad in [
+            "https://example.test/",
+            "http://tauri.localhost.example.test/",
+            "http://tauri.localhost/file",
+            "file:///C:/test",
+            "http://tauri.localhost/?data=1",
+        ] {
+            assert!(!allowed(&bad.parse().unwrap()))
+        }
+    }
+}

@@ -1,0 +1,197 @@
+"""Windows integration check. Run from repository root after cargo build --release.
+Requires Python 3, websocket-client and psutil. Never point it at private data.
+"""
+import base64
+import ctypes
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+import psutil
+import websocket
+
+root = Path(__file__).resolve().parents[2]
+exe = root / 'desktop/target/release/lite-mail-desktop.exe'
+attack = """<img src="http://127.0.0.1:1/remote" onerror="window.pwned=1">
+<style>body{background:url(http://127.0.0.1:1/css)}</style>
+<script>window.pwned=1;window.__TAURI__.core.invoke('refresh')</script>
+<form action="file:///C:/"><button>open</button></form>
+<iframe src="http://127.0.0.1:1/"></iframe>"""
+
+def seed(folder):
+    folder.mkdir(parents=True)
+    with closing(sqlite3.connect(folder / 'mail.sqlite3')) as db, db:
+        db.executescript((root/'backend/src/schema.sql').read_text())
+        for n in range(1,4):
+            db.execute("INSERT INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (n,f'team{n}@example.test','local','127.0.0.1',1,'127.0.0.1',1,'direct',1,f'fixture{n}'))
+            db.execute("INSERT INTO folders VALUES(?,'INBOX',1,1770000000)",(n,))
+        for i in range(1,5001):
+            title=['本周项目进度与下周安排','周五下午的设计评审','行程确认 · 上海','十二月工作简报','下一版发布计划'][i%5]
+            sender=['林一','顾欣','周明远','许晨','张帆'][i%5]
+            db.execute("INSERT INTO messages VALUES(?,?,'INBOX',1,?,?,?,?,?,?,?)",
+                       (i,1+i%3,i,1770000000+i//3,title,sender,i%2,i%7==0,4096))
+            if i>4800:
+                db.execute("INSERT INTO bodies VALUES(?,?)",(i,attack if i==5000 else f'正文 {i}\n'+'a'*4080))
+
+def run(folder,empty=False):
+    if not empty:
+        seed(folder/'Lite-Mail')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0))
+        port=sock.getsockname()[1]
+    env=dict(os.environ,LOCALAPPDATA=str(folder),WEBVIEW2_USER_DATA_FOLDER=str(folder/'webview'),
+             WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --disable-background-networking')
+    start=time.monotonic()
+    proc=subprocess.Popen([exe],env=env,creationflags=subprocess.CREATE_NO_WINDOW)
+    app=psutil.Process(proc.pid)
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        while True:
+            if proc.poll() is not None:
+                raise RuntimeError(f'exit {proc.returncode}')
+            if time.monotonic()-start>20:
+                raise TimeoutError('WebView2 startup')
+            try:
+                targets=json.load(opener.open(f'http://127.0.0.1:{port}/json/list',timeout=.5))
+                target=next(t for t in targets if t['type']=='page' and t['url'].startswith('http://tauri.localhost/'))
+                break
+            except (OSError,StopIteration):
+                time.sleep(.025)
+        ws=websocket.create_connection(target['webSocketDebuggerUrl'],timeout=8,suppress_origin=True)
+        events=[]
+        seq=0
+        def call(method,**params):
+            nonlocal seq
+            seq+=1
+            ws.send(json.dumps(dict(id=seq,method=method,params=params)))
+            while True:
+                answer=json.loads(ws.recv())
+                if answer.get('id')==seq:
+                    if 'error' in answer: raise RuntimeError(answer['error'])
+                    return answer['result']
+                if answer.get('method')=='Network.requestWillBeSent':
+                    req=answer['params']['request']
+                    if req['method']!='OPTIONS':events.append(req['url'])
+        def js(code):
+            response=call('Runtime.evaluate',expression=code,returnByValue=True,awaitPromise=True)
+            if 'exceptionDetails' in response: raise RuntimeError(response['exceptionDetails'])
+            return response['result'].get('value')
+        def wait(expr):
+            deadline=time.monotonic()+5
+            while not js(expr):
+                if time.monotonic()>deadline:
+                    raise RuntimeError(js('document.body.innerText.slice(-250)'))
+                time.sleep(.02)
+        wait('document.body?.dataset.ready')
+        print('ready ms',round((time.monotonic()-start)*1000),flush=True)
+        if empty:
+            js("document.querySelector('#start').click()")
+            assert js("document.querySelector('dialog').open")
+            js("document.querySelector('#cancel').click()")
+            print('empty onboarding passed')
+            return
+        assert js("document.querySelectorAll('.row').length")==50
+        call('Network.enable')
+        js("document.querySelector('.row').click()")
+        wait("document.querySelector('#text').textContent.startsWith('<img')")
+        time.sleep(.35)
+        assert not js("window.pwned||document.querySelector('#text').childElementCount")
+        print('preview requests',events,flush=True)
+        assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
+        assert events==['http://ipc.localhost/body']
+        assert js("window.__TAURI__.core.invoke('plugin:window|close').then(()=>false,()=>true)")
+        assert js("window.__TAURI__.core.invoke('submit_draft').then(()=>false,()=>true)")
+        js("document.querySelector('#more').click()")
+        wait("document.querySelectorAll('.row').length===100")
+        assert js("new Set([...document.querySelectorAll('.row')].map(e=>e.dataset.mid)).size")==100
+        assert js("[...document.querySelectorAll('.row')].every((x,i)=>Number(x.dataset.mid)===5000-i)")
+        # Hold one IPC response to prove that a late A cannot overwrite a newer B.
+        js("""window.originalFetch=window.fetch;window.held=false;
+            window.fetch=async(...args)=>{
+              const req=window.originalFetch(...args);
+              if(!window.held && String(args[0]).endsWith('/body')){
+                window.held=true;
+                await new Promise(resolve=>window.releaseFirst=resolve);
+              }
+              return req;
+            };
+            document.querySelector('#theme').click();
+            document.querySelectorAll('.row')[2].click();
+            document.querySelectorAll('.row')[1].click()""")
+        wait("document.querySelector('#text').textContent.startsWith('正文 4999')")
+        assert js("window.held")
+        js("window.releaseFirst();window.fetch=window.originalFetch;0")
+        time.sleep(.15)
+        assert js("document.querySelector('#text').textContent.startsWith('正文 4999')")
+        if '--screenshot' in sys.argv:
+            (root/'.local').mkdir(exist_ok=True)
+            (root/'.local/desktop.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
+        js("document.querySelector('#accounts button').click()")
+        wait("document.querySelector('#coverage').textContent.includes('1666')")
+        js("""let filter=document.querySelector('#search');filter.value='正文 4998';
+          filter.dispatchEvent(new InputEvent('input',{bubbles:true}))""")
+        wait("document.querySelectorAll('.row').length===1 && document.querySelector('.row').dataset.mid==='4998'")
+        js("document.querySelector('#all').click()")
+        wait("document.querySelectorAll('.row').length===50")
+        # A local read of an uncached message does not trigger a connection.
+        assert js("window.__TAURI__.core.invoke('body',{message:'1',download:false}).then(()=>false,e=>e.code==='NOT_CACHED')")
+        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
+            assert db.execute('select seen from messages where id=5000').fetchone()==(0,)
+        print('permissions, paging, scope, search, theme, late response, read-only body passed',flush=True)
+        times=js("""(async()=>{
+          const times=[];
+          for(let i=0;i<30;i++){
+            const start=performance.now();
+            document.querySelectorAll('.row')[i%2+1].click();
+            const expected='正文 '+(4999-i%2);
+            while(!document.querySelector('#text').textContent.startsWith(expected)){
+              if(performance.now()-start>2000)throw Error('preview timeout');
+              await new Promise(resolve=>setTimeout(resolve,1));
+            }
+            times.push(performance.now()-start);
+          }
+          return times.sort((a,b)=>a-b);
+        })()""")
+        print('cached body DOM median / p95 ms',round((times[14]+times[15])/2,2),round(times[28],2))
+        if '--idle' in sys.argv:
+            js('0')
+            events.clear()
+            processes=[app]+app.children(recursive=True)
+            for p in processes:p.cpu_percent()
+            time.sleep(300)
+            js('0')
+            active=[p for p in processes if p.is_running()]
+            print('idle processes',len(active),'rss bytes',sum(p.memory_info().rss for p in active),
+                  'cpu %',sum(p.cpu_percent() for p in active),'requests',events,flush=True)
+    finally:
+        if 'ws' in locals():ws.close()
+        def close(hwnd,_):
+            pid=ctypes.c_ulong()
+            ctypes.windll.user32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+            if pid.value==proc.pid:
+                title=ctypes.create_unicode_buffer(256)
+                ctypes.windll.user32.GetWindowTextW(hwnd,title,256)
+                if title.value!='Lite Mail':return True
+                ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd),16,0,0)
+            return True
+        cb=ctypes.WINFUNCTYPE(ctypes.c_bool,ctypes.c_void_p,ctypes.c_void_p)(close)
+        ctypes.windll.user32.EnumWindows(cb,0)
+        try:proc.wait(8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise
+        time.sleep(.5)
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+        run(Path(temp)/'seeded')
+        run(Path(temp)/'empty',True)

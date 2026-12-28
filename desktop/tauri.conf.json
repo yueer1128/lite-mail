@@ -1,0 +1,12 @@
+{
+  "productName": "Lite Mail",
+  "version": "0.1.0",
+  "identifier": "com.litemail.desktop",
+  "build": {"frontendDist": "ui"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{"create":false,"label":"main","title":"Lite Mail","width":1280,"height":800,"minWidth":720,"minHeight":500,"dragDropEnabled":false}],
+    "security": {"csp":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"}
+  },
+  "bundle":{"active":false}
+}

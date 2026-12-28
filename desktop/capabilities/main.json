@@ -1,0 +1,6 @@
+{
+ "identifier":"mail-main",
+ "description":"Local mail list, text preview, manual sync and QQ onboarding only.",
+ "windows":["main"],
+ "permissions":["allow-inboxes","allow-messages","allow-body","allow-refresh","allow-add-qq"]
+}
