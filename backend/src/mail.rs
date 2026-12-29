@@ -119,8 +119,73 @@ fn subject(bytes: &[u8]) -> Result<String> {
         .and_then(|m| m.subject().map(str::to_owned))
         .unwrap_or_default())
 }
+impl Backend {
+    /// Wait once, without occupying a refresh slot or changing any message.
+    pub async fn wait_for_inbox(&self, account: i64) -> Result<()> {
+        use async_imap::extensions::idle::IdleResponse;
+        use tokio::time::timeout;
+        let mut stop = self.0.state.lock().await.token(account)?;
+        let work = async {
+            let setup = async {
+                let (login, mark) = self
+                    .0
+                    .local(move |db| Ok((db.login(account)?, db.inbox_watermark(account)?)))
+                    .await?;
+                let mut session = self.0.connect_imap(&login).await?;
+                if !session.capabilities().await?.has_str("IDLE") {
+                    return Err(Error::Unsupported);
+                }
+                let mb = session.examine("INBOX").await?;
+                if let Some((valid, last)) = mark {
+                    if mb.uid_validity != Some(valid) {
+                        return Ok(None);
+                    }
+                    if mb
+                        .uid_next
+                        .is_some_and(|next| next > last.saturating_add(1))
+                        && session
+                            .uid_search(format!("UID {}:*", last.saturating_add(1)))
+                            .await?
+                            .iter()
+                            .any(|u| *u > last)
+                    {
+                        return Ok(None);
+                    }
+                } else if mb.exists > 0 {
+                    return Ok(None);
+                }
+                let mut idle = session.idle();
+                idle.init().await?;
+                Ok(Some(idle))
+            };
+            let Some(mut idle) = timeout(Duration::from_secs(30), setup)
+                .await
+                .map_err(|_| Error::Timeout)??
+            else {
+                return Ok(());
+            };
+            {
+                let (wait, _interrupt) = idle.wait();
+                if matches!(
+                    timeout(Duration::from_secs(25 * 60), wait).await,
+                    Ok(Ok(IdleResponse::ManualInterrupt)) | Ok(Err(_))
+                ) {
+                    return Err(Error::Offline);
+                }
+            }
+            timeout(Duration::from_secs(10), idle.done())
+                .await
+                .map_err(|_| Error::Timeout)??;
+            Ok(())
+        };
+        tokio::select! {biased;_=stop.changed()=>Err(Error::Cancelled), result=work=>result}
+    }
+}
+type MailStream = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
+type ImapSession =
+    async_imap::Session<io::Join<io::Take<io::ReadHalf<MailStream>>, io::WriteHalf<MailStream>>>;
 impl Core {
-    pub(super) async fn fetch(&self, login: &Login, request: &Request) -> Result<Change> {
+    async fn connect_imap(&self, login: &Login) -> Result<ImapSession> {
         let c = &login.config;
         let stream = network::open(&self.tls, c.route, &c.imap_host, c.imap_port).await?;
         let (rx, tx) = io::split(stream);
@@ -149,6 +214,11 @@ impl Core {
                 ])
                 .await?;
         }
+        Ok(session)
+    }
+
+    pub(super) async fn fetch(&self, login: &Login, request: &Request) -> Result<Change> {
+        let mut session = self.connect_imap(login).await?;
         match request {
             Request::Folder(edit) => {
                 use async_imap::types::NameAttribute as Attr;

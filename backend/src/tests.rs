@@ -861,6 +861,70 @@ async fn clear_bodies_is_local_scoped_and_preserves_drafts() {
     assert_eq!(app.get_draft(key).await.unwrap().text, "keep me");
 }
 #[tokio::test]
+async fn idle_is_read_only_interruptible_and_optional() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    assert_eq!(
+        s.exchange(
+            &[("CAPABILITY", "* CAPABILITY IMAP4rev1\r\n")],
+            app.wait_for_inbox(1)
+        )
+        .await,
+        Err(Error::Unsupported)
+    );
+    for cancel in [false, true] {
+        let server = async {
+            let mut io = BufReader::new(
+                s.accept
+                    .accept(s.listener.accept().await.unwrap().0)
+                    .await
+                    .unwrap(),
+            );
+            io.write_all(b"* OK ready\r\n").await.unwrap();
+            for (want, reply) in [
+                ("LOGIN", ""),
+                ("CAPABILITY", "* CAPABILITY IMAP4rev1 IDLE\r\n"),
+                ("EXAMINE", SELECT),
+                ("IDLE", ""),
+            ] {
+                let mut line = String::new();
+                io.read_line(&mut line).await.unwrap();
+                let (tag, cmd) = line.trim().split_once(' ').unwrap();
+                assert_eq!(cmd.split_whitespace().next(), Some(want));
+                if want == "IDLE" {
+                    io.write_all(b"+ idling\r\n").await.unwrap();
+                    if cancel {
+                        app.cancel_refresh(1).await;
+                        return;
+                    }
+                    io.write_all(b"* 2 EXISTS\r\n").await.unwrap();
+                    let mut done = String::new();
+                    io.read_line(&mut done).await.unwrap();
+                    assert_eq!(done, "DONE\r\n");
+                }
+                io.write_all(format!("{reply}{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        };
+        let (_, res) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, app.wait_for_inbox(1))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            res,
+            if cancel {
+                Err(Error::Cancelled)
+            } else {
+                Ok(())
+            }
+        );
+    }
+}
+
+#[tokio::test]
 async fn folder_management_scoped_unicode_and_empty_only() {
     use FolderEdit::*;
     let f = Temp::new();

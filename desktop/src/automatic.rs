@@ -25,11 +25,16 @@ pub async fn schedule(
     window: tauri::WebviewWindow,
     account: String,
     minutes: u32,
+    idle: Option<bool>,
     startup: bool,
     notify: bool,
 ) -> Reply<()> {
     let account = id(&account)?;
     let delay = period(minutes)?;
+    let idle = idle.unwrap_or(false);
+    if idle && delay.is_none() {
+        return Err(Error::Invalid.into());
+    }
     if !app
         .backend
         .inbox_summaries()
@@ -46,7 +51,7 @@ pub async fn schedule(
     if startup || delay.is_some() {
         timers.insert(
             account,
-            tokio::spawn(run(window, account, delay, startup, notify)),
+            tokio::spawn(run(window, account, delay, startup || idle, notify, idle)),
         );
     }
     Ok(())
@@ -58,6 +63,7 @@ async fn run(
     delay: Option<Duration>,
     startup: bool,
     notify: bool,
+    mut idle: bool,
 ) {
     if !startup && let Some(wait) = delay {
         tokio::time::sleep(wait).await;
@@ -85,6 +91,24 @@ async fn run(
         let Some(wait) = delay else { break };
         if result.is_err_and(|e| !e.retryable() && e != Error::Blocked) {
             break;
+        }
+        if idle && result.is_ok() {
+            match app.backend.wait_for_inbox(account).await {
+                Ok(()) => {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                Err(Error::Unsupported) => idle = false,
+                Err(Error::Cancelled | Error::AccountChanged | Error::Stale) => break,
+                Err(Error::Auth) => {
+                    let _ = window.eval(format!(
+                        "window.mailUpdate?.('{account}',0,'{}')",
+                        Error::Auth.code()
+                    ));
+                    break;
+                }
+                Err(_) => {}
+            }
         }
         tokio::time::sleep(wait).await;
     }

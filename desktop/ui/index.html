@@ -86,6 +86,7 @@
 <h2>收信与阅读</h2>
 <label>邮箱账号<select id="autoAccount"></select></label>
 <label>检查收件箱<select id="interval"><option value="0">仅手动刷新</option><option value="5">每 5 分钟</option><option value="15">每 15 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option></select></label>
+<label><input id="idle" type="checkbox"> 实时收信（IMAP IDLE）</label><p>启用后立即检查并保持连接。若服务器不支持，按上方周期检查。</p>
 <label><input id="startup" type="checkbox">下次启动时检查一次</label>
 <label><input id="attention" type="checkbox">有新未读邮件时闪烁任务栏图标</label>
 <p>仅在应用运行时按账号连接设置检查收件箱。保存后从下个周期开始，不自动下载正文。提醒不包含发件人、主题或正文。</p>
