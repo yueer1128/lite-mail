@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(windows)]
+mod memory;
 use lite_mail::{Backend, Cursor, Error, Route};
 use serde::Serialize;
 use std::{collections::VecDeque, sync::Mutex};
@@ -186,10 +188,12 @@ fn main() {
                 backend,
                 cursors: Mutex::default(),
             });
-            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_navigation(allowed)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(windows)]
+            memory::watch(&window);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

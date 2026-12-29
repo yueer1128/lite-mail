@@ -162,6 +162,51 @@ def run(folder,empty=False):
           return times.sort((a,b)=>a-b);
         })()""")
         print('cached body DOM median / p95 ms',round((times[14]+times[15])/2,2),round(times[28],2))
+        if '--post-read' in sys.argv:
+            from memory import sample, window, user
+            ws.close()
+            hwnd = window(proc.pid)
+            assert hwnd
+            time.sleep(12)
+            sample(app, 'after 30 reads, visible 12s')
+            user.ShowWindowAsync(hwnd, 6)
+            time.sleep(10)
+            assert user.IsIconic(hwnd)
+            sample(app, 'after 30 reads, minimized 10s')
+            time.sleep(50)
+            assert user.IsIconic(hwnd)
+            sample(app, 'after 30 reads, minimized 60s')
+            resumed = time.monotonic()
+            user.ShowWindowAsync(hwnd, 9)
+            ws = websocket.create_connection(target['webSocketDebuggerUrl'],timeout=8,suppress_origin=True)
+            wait("document.visibilityState==='visible'")
+            assert js("document.querySelector('#text').textContent.startsWith('正文 4998')")
+            js("document.querySelectorAll('.row')[1].click()")
+            wait("document.querySelector('#text').textContent.startsWith('正文 4999')")
+            print('restore + reattach + next read ms',round((time.monotonic()-resumed)*1000),flush=True)
+            return
+        if '--cycles' in sys.argv:
+            from memory import sample, window, user
+            hwnd = window(proc.pid)
+            assert hwnd
+            js("document.querySelector('#add').click();document.querySelector('[name=address]').value='fixture@example.test'")
+            time.sleep(3)
+            sample(app, 'after 30 reads')
+            for n, delay in enumerate([10, .15, .15, 1, .2]):
+                user.ShowWindowAsync(hwnd, 6)
+                time.sleep(delay)
+                assert user.IsIconic(hwnd)
+                if n == 0:
+                    sample(app, 'minimized 10s after reads')
+                user.ShowWindowAsync(hwnd, 9)
+                time.sleep(.25)
+                assert not user.IsIconic(hwnd)
+                wait("document.visibilityState==='visible'")
+                assert js("document.querySelector('dialog').open && document.querySelector('[name=address]').value==='fixture@example.test'")
+                assert js("document.querySelector('#text').textContent.startsWith('正文 4998')")
+            js("document.querySelector('#cancel').click();document.querySelector('.row').click()")
+            wait("document.querySelector('#text').textContent.startsWith('<img')")
+            print('restore × 5 and subsequent IPC passed',flush=True)
         if '--idle' in sys.argv:
             js('0')
             events.clear()

@@ -34,3 +34,19 @@ python desktop/tests/smoke.py --idle
 ```
 
 脚本覆盖空账号添加入口、分页、搜索、纯文本预览、延迟响应、权限拒绝和退出。可选 --idle 增加五分钟进程树采样，--screenshot 将合成窗口截图保存到忽略的 .local 目录。就绪时间包含启动进程、调试连接和轮询，缓存切换计时截至 DOM 更新。内存按进程工作集求和，可能重复计算共享页。网络观测仅限调试目标产生的请求，无法替代系统抓包。
+
+## Windows 内存复测
+
+使用 Windows 11 22H2 或更新系统，按上方步骤构建 Release，安装相同 Python 依赖。测试使用临时数据目录，不操作正在使用的邮箱。运行时不要手动切换测试窗口的最小化状态。
+
+~~~powershell
+python -B desktop/tests/memory.py
+python -B desktop/tests/memory.py --exe D:\path\to\previous\lite-mail-desktop.exe
+python -B desktop/tests/smoke.py --cycles
+python -B desktop/tests/smoke.py --post-read
+~~~
+
+- memory.py 在不启用调试端口的情况下启动含 5,000 封信封的收件箱，分别在打开 12 秒、最小化 10 秒和 300 秒、恢复 2 秒时采样。旧版 exe 应与自己的 WebView2Loader.dll 放在同一目录。可用 --seconds 10 做快速检查。
+- --cycles 验证 5 次最小化和恢复后，当前正文、弹窗与未提交的表单内容均保留，之后还能切信。--post-read 在 30 次切信后断开调试客户端，测量最小化 10 秒、60 秒的占用，再恢复窗口和下一次正文读取。调试端口仍存在，这组数据只与相同条件的旧版本对比。
+- 采样调用 Windows GetProcessMemoryInfo 读取 PROCESS_MEMORY_COUNTERS_EX2，每次重新枚举本实例及后代进程。private_ws 是各进程专用工作集之和，接近任务管理器的专用工作集。rss 是工作集之和，可能重复计算共享页。commit 是专用提交量，包含不驻留的已提交内存。单位均为 MiB。
+- 仅在窗口最小化时请求 WebView2 低内存目标和挂起，恢复时撤销挂起并恢复正常目标。不会关掉邮箱核心、重载页面、强制清空系统工作集或修改系统设置。WebView2 版本、页面忙闲和系统内存压力会影响回收时机。关闭窗口仍然退出进程。
