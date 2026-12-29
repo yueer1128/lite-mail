@@ -1,4 +1,4 @@
-//! Local-first mailbox. All network operations require an account id.
+//! Local-first mailbox. The standalone QQ check does not create an account.
 mod accounts;
 mod operations;
 mod outbox;
@@ -7,7 +7,9 @@ pub use operations::*;
 pub use outbox::*;
 mod integration;
 mod mail;
+mod reading;
 pub use integration::*;
+pub use reading::Run;
 mod network;
 mod store;
 use accounts::Vault;
@@ -123,7 +125,6 @@ struct Location {
     folder: String,
     validity: u32,
     uid: u32,
-    size: u32,
 }
 struct Row {
     uid: u32,
@@ -142,12 +143,19 @@ enum Change {
         rows: Vec<Row>,
         total: u32,
         upper: u32,
+        missing_anchor: bool,
     },
 
     Flags(i64, Flags),
     Batch(Vec<(i64, Flags)>),
     Moved(i64),
-    Content(i64, Option<String>, Vec<Attachment>, ThreadHeaders),
+    Content(
+        i64,
+        Option<String>,
+        Vec<Attachment>,
+        ThreadHeaders,
+        Vec<Run>,
+    ),
     Download(Vec<u8>),
 }
 
@@ -498,8 +506,27 @@ impl Core {
                 Request::Page(..) | Request::Edit(..) => &self.sync,
                 Request::Body(..) => &self.body,
             };
-            let _slot = slots.acquire().await.map_err(|_| Error::Cancelled)?;
-            let login = self.local(move |db| db.login(id)).await?;
+            // Hold the slot through commit. Another reader may have filled
+            // the cache while this request was waiting for network capacity.
+            let slot = slots.acquire().await.map_err(|_| Error::Cancelled)?;
+            let cache = match &req {
+                Request::Body(mid, _, None) => Some((*mid, true)),
+                Request::Body(mid, _, Some(PartRequest::List)) => Some((*mid, false)),
+                _ => None,
+            };
+            let login = self
+                .local(move |db| {
+                    if let Some((mid, body)) = cache
+                        && db.has_content(mid, body)?
+                    {
+                        return Ok(None);
+                    }
+                    db.login(id).map(Some)
+                })
+                .await?;
+            let Some(login) = login else {
+                return Ok(None);
+            };
             let mut result = self.fetch(&login, &req).await;
             if !matches!(req, Request::Edit(..)) && result.as_ref().is_err_and(|e| e.retryable()) {
                 let jitter = std::time::SystemTime::now()
@@ -510,12 +537,15 @@ impl Core {
                 tokio::time::sleep(Duration::from_millis(300 + jitter as u64)).await;
                 result = self.fetch(&login, &req).await;
             }
-            Ok::<_, Error>((login, result?))
+            Ok::<_, Error>(Some((login, result?, slot)))
         };
-        let (login, change) = tokio::select! {
+        let completed = tokio::select! {
             biased;
             _=token.changed()=>return Err(Error::Cancelled),
             result=tokio::time::timeout(Duration::from_secs(45),work)=>result.map_err(|_|Error::Timeout)??,
+        };
+        let Some((login, change, _slot)) = completed else {
+            return Ok(Outcome::Done);
         };
         // Once the SQL work starts, wait for its real result. Cancellation is
         // checked inside the transaction immediately before commit.

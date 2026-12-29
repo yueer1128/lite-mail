@@ -1716,6 +1716,7 @@ dependencies = [
  "async-http-proxy",
  "async-imap",
  "futures-util",
+ "html5ever",
  "keyring",
  "lettre",
  "log",

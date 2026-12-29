@@ -116,6 +116,79 @@ $("clearBodies").onclick=async()=>{
   }
 };
 
+const messageControls=["seen","starred","move","archive","trash"];
+const pendingSeen=new Set();
+let manualThrough=0;
+function changeMessage(target,message,action,value,destination=null){
+  return invoke("change_message",{...target,message,action,value,destination});
+}
+async function chooseDestination(m,el){
+  const folders=await invoke("folders",{account:m.account_id});
+  if(current!==el||!el.isConnected)return;
+  const names=new Set(["INBOX",...folders.map(f=>f.name)]);
+  names.delete(folder);
+  if(!names.size){
+    $("actionError").textContent="没有其他可用文件夹，请刷新邮箱后重试。";
+    return;
+  }
+  const picker=$("moveDialog"),select=$("destination");
+  $("moveScope").textContent=address(m.account_id)+" · "+(m.subject||"无主题");
+  select.replaceChildren(new Option("请选择文件夹",""),...[...names].map(n=>new Option(folderLabel(n),n)));
+  picker.returnValue="";
+  picker.showModal();
+  return new Promise(resolve=>{
+    picker.onclose=()=>resolve(picker.returnValue==="move"?select.value:null);
+  });
+}
+// Keep the current message readable until the user leaves the unread view.
+function removeReadRow(){
+  if(filter!=="unread"||!current||!rowData.get(current)?.seen)return false;
+  current.remove();
+  current=null;
+  return true;
+}
+function queueSeen(m,el,seq,version){
+  setTimeout(async()=>{
+    if(seq!==reading||seq<=manualThrough||current!==el||!el.isConnected||m.seen||
+       pendingSeen.has(m.id)||document.hidden||!article.getClientRects().length||
+       document.querySelector("dialog[open]")||info(m.account_id)?.version!==version||
+       !scheduleOptions(m.account_id).seen)return;
+    pendingSeen.add(m.id);
+    messageControls.forEach(k=>$(k).disabled=true);
+    try{
+      const flags=await changeMessage({account:m.account_id,version},m.id,"seen",true);
+      [m.seen,m.starred]=flags;
+      if(el.isConnected){
+        if(filter==="unread"&&m.seen&&(current!==el||!document.body.classList.contains("reading"))){
+          if(current===el)showEmpty("选择一封邮件","已更新筛选结果。");
+          el.remove();
+          if(!$("rows").childElementCount)await list();
+          else if(selecting)updatePicks();
+        }
+        else{
+          el.classList.toggle("unread",!m.seen);
+          el.querySelector(".headline").textContent=(m.starred?"★ ":"")+(m.subject||"无主题");
+          renderInfo(el,m);
+          if(current===el){
+            $("seen").textContent=m.seen?"标为未读":"标为已读";
+            $("starred").textContent=m.starred?"取消星标":"加星";
+          }
+        }
+      }
+    }catch(e){
+      if(current===el)$("actionError").textContent="自动标记已读失败。"+why(e)+" 请刷新核对。";
+      return;
+    }finally{
+      pendingSeen.delete(m.id);
+      if(current===el)messageControls.forEach(k=>$(k).disabled=false);
+    }
+    try{
+      accounts=await invoke("inboxes");
+      renderAccounts();
+      loadFolders();
+    }catch(e){$("notice").textContent=why(e)}
+  },1000);
+}
 function showActions(m,el,reset=true){
   if(reset){
     $("files").replaceChildren();
@@ -126,23 +199,27 @@ function showActions(m,el,reset=true){
   $("seen").textContent=m.seen?"标为未读":"标为已读";
   $("starred").textContent=m.starred?"取消星标":"加星";
   for(const kind of ["reply","forward"])$(kind).onclick=()=>launch(m.account_id,kind,m.id);
-  const controls=["seen","starred","archive","trash"];
+  const controls=messageControls;
   for(const action of controls){
-    $(action).disabled=false;
+    $(action).disabled=pendingSeen.has(m.id);
     $(action).onclick=async()=>{
-      const move=action==="archive"||action==="trash";
-      if(move&&!await ask(action==="archive"?"移至服务器归档文件夹？":"移至废纸篓？",
+      manualThrough=reading;
+      const move=action==="archive"||action==="trash"||action==="move";
+      if(move&&action!=="move"&&!await ask(action==="archive"?"移至服务器归档文件夹？":"移至废纸篓？",
         address(m.account_id)+"\n"+(m.subject||"无主题")))return;
       if(current!==el)return;
       controls.forEach(k=>$(k).disabled=true);
       $("actionError").textContent="";
       try{
-        const result=await invoke("change_message",{...versioned(m.account_id),message:m.id,action,value:move||!m[action]});
+        const target=versioned(m.account_id);
+        const destination=action==="move"?await chooseDestination(m,el):null;
+        if(action==="move"&&(!destination||current!==el||!el.isConnected))return;
+        const result=await changeMessage(target,m.id,action,move||!m[action],destination);
         if(el.isConnected){
           if(move){
             const adjacent=el.nextElementSibling||el.previousElementSibling;
             el.remove();
-            if(current===el){if(adjacent)adjacent.click();else await list()}
+            if(current===el){if(adjacent)openBody(rowData.get(adjacent),adjacent,false,false);else await list()}
           }else{
             [m.seen,m.starred]=result;
             if((filter==="unread"&&m.seen)||(filter==="starred"&&!m.starred)){
@@ -160,7 +237,8 @@ function showActions(m,el,reset=true){
         renderAccounts();
         loadFolders();
       }catch(e){if(current===el)$("actionError").textContent=action==="archive"&&e.code==="UNSUPPORTED"?
-        "服务器不支持移动，或无法确定唯一的归档文件夹。":why(e)+" 请刷新核对后重试。"}
+        "服务器不支持移动，或无法确定唯一的归档文件夹。":action==="move"&&e.code==="UNSUPPORTED"?
+        "服务器不支持移动，或目标文件夹不可用。请刷新邮箱后重试。":why(e)+" 请刷新核对后重试。"}
       finally{if(current===el)controls.forEach(k=>$(k).disabled=false)}
     };
   }
@@ -314,11 +392,12 @@ function togglePick(el){
   updatePicks();
 }
 function selectRows(active){
+  if(active&&removeReadRow()&&!$("rows").childElementCount){list();return}
   selecting=active;
   $("batch").hidden=!active;
   $("selectMode").textContent=active?"退出多选":"多选";
   if(active)showEmpty("批量整理邮件","选择列表中的邮件，再选择已读或星标操作。");
-  else showEmpty("选择一封邮件","预览不会自动标为已读，远程图片已阻止。");
+  else showEmpty("选择一封邮件","可在「收信与阅读」中设置已读方式。远程图片已阻止。");
   for(const el of $("rows").children){
     el.removeAttribute("aria-current");
     if(active)el.setAttribute("aria-pressed","false");

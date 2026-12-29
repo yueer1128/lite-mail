@@ -14,7 +14,7 @@
 <button id="fileCenter" disabled>附件中心</button>
 <div class="label">邮箱账号<button id="add" title="添加邮箱" aria-label="添加邮箱">＋</button></div>
 <nav id="accounts"></nav>
-<button id="automatic" disabled>自动收信</button>
+<button id="automatic" disabled>收信与阅读</button>
 <footer><button id="settings" disabled>账号设置</button><button id="appearance">外观</button></footer>
 <div class="divider" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击重置"></div>
 </aside>
@@ -40,10 +40,10 @@
 <main>
 <header><button id="back">‹ 返回列表</button><div id="tools" hidden>
 <button id="reply">回复</button><button id="forward">转发</button>
-<button id="seen">标为已读</button><button id="starred">加星</button><button id="archive">归档</button><button id="trash">移至废纸篓</button></div></header>
+<button id="seen">标为已读</button><button id="starred">加星</button><button id="move">移动到…</button><button id="archive">归档</button><button id="trash">移至废纸篓</button></div></header>
 <div id="empty"><svg viewBox="0 0 88 72" width="88" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="13" width="70" height="48" rx="6"/><path d="M11 17L44 42L77 17M11 58L34 34M77 58L54 34"/></g></svg>
 <h2 id="hint">正在读取本地缓存</h2><p id="guide"></p><button id="start" class="primary" hidden>添加邮箱</button></div>
-<article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><div id="actionError" role="status"></div><div id="files"></div><pre id="text"></pre><button id="download" hidden>重试下载正文</button></article>
+<article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><div id="actionError" role="status"></div><div id="files"></div><button id="formatBody" aria-pressed="false" hidden>查看安全排版</button><pre id="text"></pre><button id="download" hidden>重试下载正文</button></article>
 </main>
 <dialog>
 <form autocomplete="off">
@@ -83,12 +83,14 @@
 <div class="actions"><button id="fileNext" hidden>加载更多</button><button id="fileDone">关闭</button></div>
 </dialog>
 <dialog id="schedule">
-<h2>自动收信</h2>
+<h2>收信与阅读</h2>
 <label>邮箱账号<select id="autoAccount"></select></label>
 <label>检查收件箱<select id="interval"><option value="0">仅手动刷新</option><option value="5">每 5 分钟</option><option value="15">每 15 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option></select></label>
 <label><input id="startup" type="checkbox">下次启动时检查一次</label>
 <label><input id="attention" type="checkbox">有新未读邮件时闪烁任务栏图标</label>
 <p>仅在应用运行时按账号连接设置检查收件箱。保存后从下个周期开始，不自动下载正文。提醒不包含发件人、主题或正文。</p>
+<label><input id="autoSeen" type="checkbox">打开邮件后标为已读</label>
+<p>正文显示 1 秒后联网更新服务器标记，包括从本机缓存打开的邮件。快速切换或正文读取失败时不标记。</p>
 <div id="autoError" role="alert" class="error"></div>
 <div class="actions"><button id="autoCancel">取消</button><button id="autoSave" class="primary">保存</button></div>
 </dialog>
@@ -107,5 +109,11 @@
 <dialog id="batchProgress"><h2>正在更新邮件</h2><p role="status" id="batchStatus"></p><div class="actions"><button id="stopBatch">完成当前账号后停止</button></div></dialog>
 <dialog id="library"><h2>草稿与发送记录</h2><p id="libraryScope"></p><div id="entries"></div><div class="actions"><button id="dismissLibrary">关闭</button></div></dialog>
 <dialog id="identity"><h2>选择发件邮箱</h2><div id="senders"></div><div class="actions"><button id="dismissIdentity">取消</button></div></dialog>
+<dialog id="moveDialog" aria-labelledby="moveTitle"><form method="dialog">
+<h2 id="moveTitle">移动邮件</h2><p id="moveScope"></p>
+<label>目标文件夹<select id="destination" required></select></label>
+<p>邮件将在服务器上移动。刷新目标文件夹后可查看。</p>
+<div class="actions"><button value="cancel" formnovalidate>取消</button><button class="primary" value="move">确认移动</button></div>
+</form></dialog>
 <dialog id="confirm"><h2 id="question"></h2><p id="warning"></p><div class="actions"><button id="no">取消</button><button class="primary" id="yes">确认</button></div></dialog>
 </body></html>

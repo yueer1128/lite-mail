@@ -1,7 +1,7 @@
 use super::*;
 use async_imap::{error::Error as Imap, types::Flag};
 use futures_util::TryStreamExt;
-use mail_parser::{MessageParser, MimeHeaders, PartType};
+use mail_parser::{MessageParser, PartType};
 use tokio::io::{self, AsyncReadExt};
 const RAW: usize = 25 * 1024 * 1024;
 const TEXT: usize = 2 * 1024 * 1024;
@@ -25,6 +25,7 @@ impl From<Imap> for Error {
         }
     }
 }
+#[cfg(test)]
 fn check_parts(
     msg: &mail_parser::Message<'_>,
     idx: usize,
@@ -52,10 +53,9 @@ fn check_parts(
 }
 #[cfg(test)]
 pub(super) fn plain(raw: &[u8]) -> Result<String> {
-    match content(raw, 0, None)? {
-        Change::Content(_, Some(text), _, _) => Ok(text),
-        _ => Err(Error::Protocol),
-    }
+    let msg = MessageParser::default().parse(raw).ok_or(Error::Protocol)?;
+    check_parts(&msg, 0, 1, &mut 0)?;
+    extract_text(&msg)
 }
 fn extract_text(msg: &mail_parser::Message<'_>) -> Result<String> {
     let mut text = String::new();
@@ -181,6 +181,7 @@ impl Core {
                 let mb = session.examine(folder).await?;
                 let validity = mb.uid_validity.filter(|v| *v != 0).ok_or(Error::Protocol)?;
                 let mut upper = u32::MAX;
+                let mut missing_anchor = false;
                 let mut total = mb.exists;
                 if let Some(loc) = anchor {
                     if validity != loc.validity {
@@ -188,20 +189,49 @@ impl Core {
                     }
                     upper = loc.uid - 1;
                     let mut found = session.uid_fetch(loc.uid.to_string(), "(UID)").await?;
-                    let anchor = found.try_next().await?.ok_or(Error::Stale)?;
-                    if anchor.uid != Some(loc.uid)
-                        || anchor.message == 0
-                        || anchor.message > mb.exists
-                        || found.try_next().await?.is_some()
-                    {
+                    let anchor = found.try_next().await?;
+                    if found.try_next().await?.is_some() {
                         return Err(Error::Stale);
                     }
-                    total = anchor.message - 1;
+                    drop(found);
+                    if let Some(anchor) = anchor {
+                        if anchor.uid != Some(loc.uid)
+                            || anchor.message == 0
+                            || anchor.message > mb.exists
+                        {
+                            return Err(Error::Stale);
+                        }
+                        total = anchor.message - 1;
+                    } else {
+                        // Expunged since the previous page. Find the insertion
+                        // point without requesting an unbounded UID SEARCH.
+                        missing_anchor = true;
+                        let (mut left, mut right) = (0, mb.exists);
+                        while left < right {
+                            let seq = left + (right - left).div_ceil(2);
+                            let mut probe = session.fetch(seq.to_string(), "(UID)").await?;
+                            let row = probe.try_next().await?.ok_or(Error::Stale)?;
+                            let uid = row.uid.ok_or(Error::Protocol)?;
+                            if row.message != seq
+                                || uid == 0
+                                || uid == loc.uid
+                                || probe.try_next().await?.is_some()
+                            {
+                                return Err(Error::Stale);
+                            }
+                            if uid < loc.uid {
+                                left = seq;
+                            } else {
+                                right = seq - 1;
+                            }
+                        }
+                        total = left;
+                    }
                 }
                 let mut rows = Vec::<Row>::new();
                 if total > 0 {
                     let first = total.saturating_sub(49).max(1);
-                    let mut sequences = [false; 50];
+                    let mut sequences = [0; 50];
                     let mut items = session
                         .fetch(
                             format!("{first}:{}", total),
@@ -216,10 +246,9 @@ impl Core {
                             || item.message > total
                             || std::mem::replace(
                                 &mut sequences[(item.message - first) as usize],
-                                true,
-                            )
+                                uid,
+                            ) != 0
                             || rows.len() >= 50
-                            || rows.iter().any(|r| r.uid == uid)
                         {
                             return Err(Error::Protocol);
                         }
@@ -258,7 +287,9 @@ impl Core {
                             size: item.size.ok_or(Error::Protocol)?,
                         });
                     }
-                    if rows.len() != total.min(50) as usize {
+                    if rows.len() != total.min(50) as usize
+                        || sequences[..rows.len()].windows(2).any(|w| w[0] >= w[1])
+                    {
                         return Err(Error::Protocol);
                     }
                 }
@@ -269,6 +300,7 @@ impl Core {
                     rows,
                     total,
                     upper,
+                    missing_anchor,
                 })
             }
             Request::Edit(id, loc, edit) => {
@@ -276,18 +308,28 @@ impl Core {
                 use async_imap::types::NameAttribute;
                 let mut destination = None;
                 if let Edit::Move(target) = edit {
-                    let role = match target {
-                        MoveTarget::Trash => NameAttribute::Trash,
-                        MoveTarget::Archive => NameAttribute::Archive,
+                    let same_folder = |a: &str, b: &str| {
+                        a == b
+                            || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
                     };
+                    if let MoveTarget::Folder(name) = target
+                        && same_folder(name, &loc.folder)
+                    {
+                        return Err(Error::Invalid);
+                    }
                     if !session.capabilities().await?.has_str("MOVE") {
                         return Err(Error::Unsupported);
                     }
                     let mut list = session.list(None, Some("*")).await?;
                     while let Some(entry) = list.try_next().await? {
                         let attrs = entry.attributes();
-                        if attrs.contains(&role) {
-                            let name = entry.name();
+                        let name = entry.name();
+                        let matches_target = match target {
+                            MoveTarget::Trash => attrs.contains(&NameAttribute::Trash),
+                            MoveTarget::Archive => attrs.contains(&NameAttribute::Archive),
+                            MoveTarget::Folder(want) => same_folder(name, want),
+                        };
+                        if matches_target {
                             if destination.is_some()
                                 || attrs.contains(&NameAttribute::NoSelect)
                                 || (matches!(target, MoveTarget::Archive)
@@ -296,8 +338,9 @@ impl Core {
                                 || name.is_empty()
                                 || name.len() > 1024
                                 || name.contains(char::is_control)
-                                || name.eq_ignore_ascii_case("INBOX")
-                                || name.eq_ignore_ascii_case(&loc.folder)
+                                || (!matches!(target, MoveTarget::Folder(_))
+                                    && name.eq_ignore_ascii_case("INBOX"))
+                                || same_folder(name, &loc.folder)
                             {
                                 return Err(Error::Unsupported);
                             }
@@ -394,26 +437,49 @@ impl Core {
                 Ok(Change::Flags(*id, flags))
             }
             Request::Body(id, loc, part) => {
-                if loc.size as usize > RAW {
-                    return Err(Error::Limit);
-                }
                 let mb = session.examine(&loc.folder).await?;
                 if mb.uid_validity != Some(loc.validity) {
                     return Err(Error::Stale);
                 }
-                // Bound the actual bytes handed to the protocol parser, independently of RFC822.SIZE.
-                session
-                    .get_mut()
-                    .reader_mut()
-                    .set_limit((RAW + 65536) as u64);
-                let mut items = session
-                    .uid_fetch(loc.uid.to_string(), "(UID BODY.PEEK[])")
-                    .await?;
+                let metadata = if matches!(part, Some(PartRequest::Save(_))) {
+                    "(UID BODYSTRUCTURE)"
+                } else {
+                    "(UID BODYSTRUCTURE BODY.PEEK[HEADER])"
+                };
+                session.get_mut().reader_mut().set_limit(256 * 1024);
+                let mut items = session.uid_fetch(loc.uid.to_string(), metadata).await?;
                 let item = items.try_next().await?.ok_or(Error::Stale)?;
                 if item.uid != Some(loc.uid) || items.try_next().await?.is_some() {
                     return Err(Error::Stale);
                 }
                 drop(items);
+                let plan = sections::Plan::new(&item, *part)?;
+                drop(item);
+                if let Some(PartRequest::Save(wanted)) = *part {
+                    let mid = *id;
+                    let cached = self
+                        .local(move |db| db.parts(mid))
+                        .await?
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|f| f.part == wanted)
+                        .ok_or(Error::Stale)?;
+                    plan.verify(&cached)?;
+                }
+                let payload = if let Some((command, budget)) = plan.command()? {
+                    session
+                        .get_mut()
+                        .reader_mut()
+                        .set_limit((budget + 65536) as u64);
+                    let mut items = session.uid_fetch(loc.uid.to_string(), command).await?;
+                    let item = items.try_next().await?.ok_or(Error::Stale)?;
+                    if item.uid != Some(loc.uid) || items.try_next().await?.is_some() {
+                        return Err(Error::Stale);
+                    }
+                    Some(item)
+                } else {
+                    None
+                };
                 drop(session);
                 let permit = self
                     .parse
@@ -422,11 +488,9 @@ impl Core {
                     .await
                     .map_err(|_| Error::Cancelled)?;
                 let id = *id;
-                let part = *part;
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    let raw = item.body().ok_or(Error::Protocol)?;
-                    content(raw, id, part)
+                    plan.finish(id, payload)
                 })
                 .await
                 .map_err(|_| Error::Protocol)?
@@ -464,53 +528,4 @@ pub(super) fn safe_name(name: &str) -> String {
         name.into()
     }
 }
-fn content(raw: &[u8], id: i64, request: Option<PartRequest>) -> Result<Change> {
-    if raw.len() > RAW {
-        return Err(Error::Limit);
-    }
-    let msg = MessageParser::default().parse(raw).ok_or(Error::Protocol)?;
-    check_parts(&msg, 0, 1, &mut 0)?;
-    let mut parts = vec![];
-    for &part in &msg.attachments {
-        let p = msg.parts.get(part as usize).ok_or(Error::Protocol)?;
-        if p.is_encoding_problem {
-            return Err(Error::Protocol);
-        }
-        let data = p.contents();
-        if data.len() > RAW {
-            return Err(Error::Limit);
-        }
-        if let Some(PartRequest::Save(wanted)) = request {
-            if part == wanted {
-                return Ok(Change::Download(data.to_vec()));
-            }
-            continue;
-        }
-        let media_type = p
-            .content_type()
-            .and_then(|t| Some(format!("{}/{}", t.ctype(), t.subtype()?)))
-            .filter(|s| s.len() <= 128 && !s.contains(char::is_control))
-            .unwrap_or_else(|| "application/octet-stream".into());
-        parts.push(Attachment {
-            part,
-            name: safe_name(p.attachment_name().unwrap_or("")),
-            media_type,
-            size: data.len() as u64,
-        });
-    }
-    match request {
-        None => Ok(Change::Content(
-            id,
-            Some(extract_text(&msg)?),
-            parts,
-            ThreadHeaders::from_mail(&msg),
-        )),
-        Some(PartRequest::List) => Ok(Change::Content(
-            id,
-            None,
-            parts,
-            ThreadHeaders::from_mail(&msg),
-        )),
-        Some(PartRequest::Save(_)) => Err(Error::Stale),
-    }
-}
+mod sections;

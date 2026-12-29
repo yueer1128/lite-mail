@@ -40,7 +40,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=3 => {}
+            1..=5 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -51,6 +51,20 @@ impl Store {
         }
         if version < 3 {
             tx.execute_batch(include_str!("outgoing.sql"))?;
+        }
+        if version < 4 {
+            tx.execute_batch(
+                "CREATE TABLE sync_ranges(
+                    account INTEGER NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL,
+                    lo INTEGER NOT NULL, hi INTEGER NOT NULL CHECK(hi>=lo),
+                    PRIMARY KEY(account,folder,lo),
+                    FOREIGN KEY(account,folder) REFERENCES folders ON DELETE CASCADE);
+                 PRAGMA user_version=4;",
+            )?;
+        }
+        if version < 5 {
+            tx.execute_batch("CREATE TABLE body_format(message INTEGER PRIMARY KEY REFERENCES bodies(message) ON DELETE CASCADE, runs TEXT NOT NULL);
+            PRAGMA user_version=5;")?;
         }
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
@@ -270,10 +284,18 @@ impl Store {
         })?
         .collect::<rusqlite::Result<_>>()?)
     }
-    pub fn oldest(&self, account: i64, folder: String) -> Result<i64> {
+    pub fn history_anchor(&self, account: i64, folder: String) -> Result<i64> {
+        // Pre-v4 caches have no proof of continuity. Start at the newest UID
+        // there and progressively verify the history without evicting bodies.
         self.lock()?
             .query_row(
-                "SELECT id FROM messages WHERE account=? AND folder=? ORDER BY uid LIMIT 1",
+                "WITH newest AS (
+                    SELECT max(uid) AS top FROM messages WHERE account=?1 AND folder=?2
+                 )
+                 SELECT id FROM messages, newest WHERE account=?1 AND folder=?2
+                 AND uid >= coalesce((SELECT lo FROM sync_ranges
+                    WHERE account=?1 AND folder=?2 AND top BETWEEN lo AND hi),top)
+                 ORDER BY uid LIMIT 1",
                 params![account, folder],
                 |r| r.get(0),
             )
@@ -311,12 +333,17 @@ impl Store {
         filter: InboxFilter,
         before: Option<(i64, i64)>,
     ) -> Result<Page> {
-        let (envelopes, cached_bodies) = self.lock()?.query_row(
+        let scope = if account.is_some() {
+            "account=?1"
+        } else {
+            "?1 IS NULL"
+        };
+        let (envelopes, cached_bodies) = self
+            .lock()?
+            .prepare_cached(&format!(
             "SELECT count(*),count(b.message) FROM messages m LEFT JOIN bodies b ON b.message=m.id
-             WHERE (?1 IS NULL OR account=?1) AND folder=?2",
-            params![account, folder],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+             WHERE {scope} AND folder=?2"))?
+            .query_row(params![account, folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let mut messages = self.query(account, &folder, &term, filter, before, 51)?;
         let next = if messages.len() > 50 {
             messages.pop();
@@ -353,13 +380,18 @@ impl Store {
                 .replace('%', "!%")
                 .replace('_', "!_")
         );
-        let mut q=db.prepare(
+        let scope = if account.is_some() {
+            "account=?1"
+        } else {
+            "?1 IS NULL"
+        };
+        let mut q=db.prepare_cached(&format!(
             "SELECT id,account,stamp,subject,sender,seen,starred,size,b.message IS NOT NULL
              FROM messages m LEFT JOIN bodies b ON b.message=m.id
-             WHERE (?1 IS NULL OR account=?1) AND folder=?2 AND (stamp,id)<(?3,?4)
+             WHERE {scope} AND folder=?2 AND (stamp,id)<(?3,?4)
              AND (NOT ?7 OR seen=0) AND (NOT ?8 OR starred=1)
              AND (?5='%%' OR subject LIKE ?5 ESCAPE '!' OR sender LIKE ?5 ESCAPE '!' OR b.plain LIKE ?5 ESCAPE '!')
-             ORDER BY stamp DESC,id DESC LIMIT ?6")?;
+             ORDER BY stamp DESC,id DESC LIMIT ?6"))?;
         let (stamp, id) = before.unwrap_or((i64::MAX, i64::MAX));
         Ok(q.query_map(
             params![
@@ -447,6 +479,14 @@ impl Store {
         })?
         .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn has_content(&self, id: i64, body: bool) -> Result<bool> {
+        let sql = if body {
+            "SELECT 1 FROM bodies WHERE message=?"
+        } else {
+            "SELECT 1 FROM inspected WHERE message=?"
+        };
+        Ok(self.lock()?.prepare_cached(sql)?.exists([id])?)
+    }
     pub fn parts(&self, id: i64) -> Result<Option<Vec<Attachment>>> {
         let db = self.lock()?;
         if !db
@@ -473,7 +513,7 @@ impl Store {
     pub fn location(&self, id: i64) -> Result<Location> {
         let db = self.lock()?;
         db.query_row(
-            "SELECT account,folder,validity,uid,size FROM messages WHERE id=?",
+            "SELECT account,folder,validity,uid FROM messages WHERE id=?",
             [id],
             |r| {
                 Ok(Location {
@@ -481,7 +521,6 @@ impl Store {
                     folder: r.get(1)?,
                     validity: r.get(2)?,
                     uid: r.get(3)?,
-                    size: r.get(4)?,
                 })
             },
         )
@@ -501,11 +540,17 @@ impl Store {
         tx.commit()?;
         Ok(count)
     }
+    pub fn formatting(&self, id: i64) -> Result<Vec<Run>> {
+        let json:Option<String>=self.lock()?.prepare_cached("SELECT runs FROM body_format WHERE message=? AND length(CAST(runs AS BLOB))<=4194304")?.query_row([id],|r|r.get(0)).optional()?;
+        Ok(json
+            .and_then(|s| serde_json::from_str::<Vec<Run>>(&s).ok())
+            .filter(|runs| runs.len() <= 4096)
+            .unwrap_or_default())
+    }
     pub fn body(&self, id: i64) -> Result<String> {
         self.lock()?
-            .query_row("SELECT plain FROM bodies WHERE message=?", [id], |r| {
-                r.get(0)
-            })
+            .prepare_cached("SELECT plain FROM bodies WHERE message=?")?
+            .query_row([id], |r| r.get(0))
             .optional()?
             .ok_or(Error::NotCached)
     }
@@ -524,7 +569,7 @@ impl Store {
         }
         match change {
             Change::Download(_) => return Err(Error::Protocol),
-            Change::Content(mid, text, parts, headers) => {
+            Change::Content(mid, text, parts, headers, runs) => {
                 if tx.execute(
                     "INSERT OR REPLACE INTO inspected SELECT id FROM messages WHERE id=? AND account=?",
                     params![mid,id],
@@ -534,6 +579,10 @@ impl Store {
                         "INSERT OR REPLACE INTO bodies VALUES(?,?)",
                         params![mid, text],
                     )?;
+                    if !runs.is_empty() {
+                        let json = serde_json::to_string(&runs).map_err(|_| Error::Storage)?;
+                        tx.execute("INSERT INTO body_format VALUES(?,?)", params![mid, json])?;
+                    }
                 }
                 tx.execute(
                     "INSERT OR REPLACE INTO threading VALUES(?,?)",
@@ -583,6 +632,7 @@ impl Store {
                 rows,
                 total,
                 upper,
+                missing_anchor,
             } => {
                 if upper == u32::MAX {
                     for name in folders {
@@ -607,33 +657,66 @@ impl Store {
                 {
                     return Err(Error::Stale);
                 }
+                if missing_anchor {
+                    tx.execute(
+                        "DELETE FROM messages WHERE account=? AND folder=? AND uid=?",
+                        params![id, folder, upper.checked_add(1).ok_or(Error::Protocol)?],
+                    )?;
+                }
                 // Only reconcile the complete mailbox or UIDs inside the fetched range.
                 let low = if total <= 50 {
                     0
                 } else {
                     rows.iter().map(|r| r.uid).min().ok_or(Error::Protocol)?
                 };
-                let mut existing = tx.prepare(
-                    "SELECT uid FROM messages WHERE account=? AND folder=? AND uid BETWEEN ? AND ?",
+                // A sequence FETCH proves coverage between its endpoints, even
+                // for sparse UIDs. History also verifies its anchor. Never extend
+                // a refresh beyond its actual maximum into future deliveries.
+                let high = upper
+                    .checked_add(1)
+                    .unwrap_or_else(|| rows.iter().map(|r| r.uid).max().unwrap_or(0));
+                tx.execute(
+                    "DELETE FROM sync_ranges WHERE account=? AND folder=? AND validity<>?",
+                    params![id, folder, validity],
                 )?;
-                let stale = existing
-                    .query_map(params![id, folder, low, upper], |r| r.get::<_, u32>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                drop(existing);
-                for uid in stale {
-                    if !rows.iter().any(|r| r.uid == uid) {
-                        tx.execute(
-                            "DELETE FROM messages WHERE account=? AND folder=? AND uid=?",
-                            params![id, folder, uid],
-                        )?;
-                    }
-                }
+                let (lo, hi): (u32, u32) = tx.query_row(
+                    "SELECT min(?3,coalesce(min(lo),?3)),max(?4,coalesce(max(hi),?4))
+                     FROM sync_ranges WHERE account=?1 AND folder=?2
+                     AND lo<=?4+1 AND hi>=?3-1",
+                    params![id, folder, low, high],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                tx.execute(
+                    "DELETE FROM sync_ranges WHERE account=? AND folder=? AND lo BETWEEN ? AND ?",
+                    params![id, folder, lo, hi],
+                )?;
+                tx.execute(
+                    "INSERT INTO sync_ranges VALUES(?,?,?,?,?)",
+                    params![id, folder, validity, lo, hi],
+                )?;
+                // Reconcile a vanished range with one indexed DELETE, even
+                // when the server reports an empty folder after a large purge.
+                let retained = rows.iter().map(|r| r.uid).collect::<Vec<_>>();
+                tx.execute(
+                    "DELETE FROM messages WHERE account=? AND folder=? AND validity=?
+                     AND uid BETWEEN ? AND ? AND uid NOT IN (SELECT value FROM json_each(?))",
+                    params![
+                        id,
+                        folder,
+                        validity,
+                        low,
+                        upper,
+                        serde_json::to_string(&retained).map_err(|_| Error::Storage)?
+                    ],
+                )?;
                 let mut insert=tx.prepare(
                     "INSERT INTO messages(account,folder,validity,uid,stamp,subject,sender,seen,starred,size)
                      VALUES(?,?,?,?,?,?,?,?,?,?)
                      ON CONFLICT(account,folder,validity,uid) DO UPDATE SET
                      seen=excluded.seen,starred=excluded.starred,stamp=excluded.stamp,
-                     subject=excluded.subject,sender=excluded.sender,size=excluded.size"
+                     subject=excluded.subject,sender=excluded.sender,size=excluded.size
+                     WHERE (seen,starred,stamp,subject,sender,size) IS NOT
+                     (excluded.seen,excluded.starred,excluded.stamp,excluded.subject,excluded.sender,excluded.size)"
                 )?;
                 for r in rows {
                     insert.execute(params![

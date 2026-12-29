@@ -69,6 +69,7 @@ fn page(validity: u32, n: u32) -> Change {
         validity,
         total: n,
         upper: u32::MAX,
+        missing_anchor: false,
         rows: (1..=n)
             .map(|i| Row {
                 uid: i * 3,
@@ -154,7 +155,13 @@ fn pages_and_validity() {
     let id = a[0].id;
     db.commit(
         &login,
-        Change::Content(id, Some("test".into()), vec![], ThreadHeaders::default()),
+        Change::Content(
+            id,
+            Some("test".into()),
+            vec![],
+            ThreadHeaders::default(),
+            vec![],
+        ),
         token(),
     )
     .unwrap();
@@ -167,6 +174,90 @@ fn pages_and_validity() {
     assert_eq!(db.body(id), Err(Error::NotCached));
     assert_eq!(list(None).len(), 1);
 }
+fn sync_window(end: u32, history: bool) -> Change {
+    let mut change = page(7, end);
+    if let Change::Page { rows, upper, .. } = &mut change {
+        rows.drain(..end.saturating_sub(50) as usize);
+        rows.reverse();
+        if history {
+            *upper = (end + 1) * 3 - 1;
+        }
+    }
+    change
+}
+
+fn anchor_uid(db: &Store, account: i64) -> u32 {
+    let mid = db.history_anchor(account, "INBOX".into()).unwrap();
+    db.location(mid).unwrap().uid
+}
+
+#[test]
+fn burst_gaps_survive_restart_and_merge_only_after_commit() {
+    let f = Temp::new();
+    let db = f.db();
+    let id = save(&db, config(1));
+    let login = db.login(id).unwrap();
+    for end in [50, 175, 250, 250] {
+        db.commit(&login, sync_window(end, false), token()).unwrap();
+    }
+    drop(db);
+    let db = f.db();
+    assert_eq!(anchor_uid(&db, id), 201 * 3);
+    assert_eq!(
+        db.commit(&login, sync_window(200, true), watch::channel(true).1),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(anchor_uid(&db, id), 201 * 3);
+    for (end, next) in [(200, 126), (125, 76), (75, 1)] {
+        db.commit(&login, sync_window(end, true), token()).unwrap();
+        assert_eq!(anchor_uid(&db, id), next * 3);
+    }
+    assert_eq!(db.folder_summaries(id).unwrap()[0].cached, 250);
+    let mut reset = sync_window(175, false);
+    if let Change::Page { validity, .. } = &mut reset {
+        *validity = 8;
+    }
+    db.commit(&login, reset, token()).unwrap();
+    assert_eq!(anchor_uid(&db, id), 126 * 3);
+    assert_eq!(db.folder_summaries(id).unwrap()[0].cached, 50);
+}
+
+#[test]
+fn upgrade_v3_rechecks_unknown_ranges_and_preserves_body() {
+    let f = Temp::new();
+    let db = f.db();
+    let id = save(&db, config(1));
+    let login = db.login(id).unwrap();
+    db.commit(&login, page(7, 5), token()).unwrap();
+    let mid = db.history_anchor(id, "INBOX".into()).unwrap();
+    db.commit(
+        &login,
+        Change::Content(
+            mid,
+            Some("cached".into()),
+            vec![],
+            ThreadHeaders::default(),
+            vec![],
+        ),
+        token(),
+    )
+    .unwrap();
+    db.commit(&login, sync_window(60, false), token()).unwrap();
+    drop(db);
+    rusqlite::Connection::open(&f.0)
+        .unwrap()
+        .execute_batch("DROP TABLE body_format; DROP TABLE sync_ranges; PRAGMA user_version=3;")
+        .unwrap();
+    let db = f.db();
+    assert_eq!(anchor_uid(&db, id), 60 * 3);
+    db.commit(&login, sync_window(59, true), token()).unwrap();
+    assert_eq!(anchor_uid(&db, id), 10 * 3);
+    db.commit(&login, sync_window(9, true), token()).unwrap();
+    assert_eq!(anchor_uid(&db, id), 3);
+    assert_eq!(db.body(mid).unwrap(), "cached");
+    assert_eq!(db.folder_summaries(id).unwrap()[0].cached, 60);
+}
+
 #[test]
 fn html_as_inert_text() {
     let html = "Content-Type: text/html; charset=utf-8\r\n\r\n<head><style>body{background:url(https://example.test)}</style></head><script>evil()</script><p>你好 &amp; 欢迎</p><p>第二行<img src='file:///C:/x'></p>";
@@ -216,7 +307,13 @@ fn baseline() {
             for id in 1..=200 {
                 db.commit(
                     &login,
-                    Change::Content(id, Some("x".repeat(4096)), vec![], ThreadHeaders::default()),
+                    Change::Content(
+                        id,
+                        Some("x".repeat(4096)),
+                        vec![],
+                        ThreadHeaders::default(),
+                        vec![],
+                    ),
                     token(),
                 )
                 .unwrap();
@@ -226,21 +323,34 @@ fn baseline() {
     drop(db);
     let db = f.db();
     eprintln!("bytes {}", f.0.metadata().unwrap().len());
-    for body in [false, true] {
+    for task in ["list", "body", "unified_page", "account_page"] {
         let mut times = vec![];
         for _ in 0..30 {
             let t = Instant::now();
-            if body {
-                assert_eq!(db.body(1).unwrap().len(), 4096)
-            } else {
-                assert_eq!(db.list(None, "INBOX".into(), None).unwrap().len(), 50)
+            match task {
+                "body" => assert_eq!(db.body(1).unwrap().len(), 4096),
+                "list" => assert_eq!(db.list(None, "INBOX".into(), None).unwrap().len(), 50),
+                _ => {
+                    let account = (task == "account_page").then_some(1);
+                    let page = db
+                        .search(
+                            account,
+                            "INBOX".into(),
+                            String::new(),
+                            InboxFilter::All,
+                            None,
+                        )
+                        .unwrap();
+                    assert_eq!(page.messages.len(), 50);
+                    assert_eq!(page.cached_bodies, 200);
+                }
             }
             times.push(t.elapsed().as_micros());
         }
         let first = times[0];
         times.sort();
         eprintln!(
-            "body={body} first={first} median={} p95={} us",
+            "task={task} first={first} median={} p95={} us",
             (times[14] + times[15]) as f64 / 2.,
             times[28]
         );
@@ -319,9 +429,12 @@ impl Server {
  }
  }
  "UID"=>{
- assert_eq!(cmd,"UID FETCH 159 (UID BODY.PEEK[])");
- let raw="Subject: probe\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n离线正文\r\n";
- reply.push_str(&format!("* 53 FETCH (UID 159 BODY[] {{{}}}\r\n{raw})\r\n",raw.len()));
+ if cmd == "UID FETCH 159 (UID BODYSTRUCTURE BODY.PEEK[HEADER])" {
+ reply.push_str(&plain_meta("Subject: probe\r\n\r\n","离线正文\r\n"));
+ } else {
+ assert_eq!(cmd,"UID FETCH 159 (UID BODY.PEEK[1])");
+ reply.push_str(&section_reply(159,"1","离线正文\r\n"));
+ }
  }
  _=>panic!("unexpected command")
  }
@@ -329,7 +442,7 @@ impl Server {
             io.write_all(reply.as_bytes()).await.unwrap();
         }
         if body {
-            assert_eq!(verbs, ["LOGIN", "EXAMINE", "UID"])
+            assert_eq!(verbs, ["LOGIN", "EXAMINE", "UID", "UID"])
         } else {
             assert_eq!(verbs, ["LOGIN", "LIST", "EXAMINE", "FETCH"])
         }
@@ -355,7 +468,12 @@ async fn sync_peek_restart() {
         assert_eq!(rows[0].sender, "a@example.test");
         let mid = rows[0].id;
         assert_eq!(app.cached_body(mid).await, Err(Error::NotCached));
-        let ((), body) = tokio::join!(server.serve(true), app.get_message(mid));
+        let ((), body, second) = tokio::join!(
+            server.serve(true),
+            app.get_message(mid),
+            app.get_message(mid)
+        );
+        assert_eq!(body, second);
         assert_eq!(body.unwrap().trim(), "离线正文");
         let mut inbox = app.start_inbox(id, None).await.unwrap();
         assert!(inbox.last_refresh.is_some());
@@ -434,6 +552,7 @@ async fn unified_search_and_removal() {
             Some("摘要 Lite%_!".into()),
             vec![],
             ThreadHeaders::default(),
+            vec![],
         ),
         token(),
     )
@@ -465,6 +584,50 @@ async fn unified_search_and_removal() {
 }
 
 const SELECT: &str = "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n";
+
+#[tokio::test]
+async fn verification_never_fetches_or_submits() {
+    let s = Server::new().await;
+    let mut c = config(1);
+    c.imap_port = s.listener.local_addr().unwrap().port();
+    c.smtp_host = c.imap_host.clone();
+    c.smtp_port = c.imap_port;
+    let server = async {
+        s.script(&[("EXAMINE \"INBOX\"", SELECT), ("LOGOUT", "* BYE done\r\n")])
+            .await;
+        let mut io = BufReader::new(
+            s.accept
+                .accept(s.listener.accept().await.unwrap().0)
+                .await
+                .unwrap(),
+        );
+        io.write_all(b"220 localhost ESMTP\r\n").await.unwrap();
+        for (verb, reply) in [
+            ("EHLO", "250-localhost\r\n250 AUTH PLAIN\r\n"),
+            ("AUTH", "235 ok\r\n"),
+            ("QUIT", "221 bye\r\n"),
+        ] {
+            let mut line = String::new();
+            io.read_line(&mut line).await.unwrap();
+            assert_eq!(line.split_whitespace().next(), Some(verb));
+            io.write_all(reply.as_bytes()).await.unwrap();
+        }
+    };
+    let (_, result) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(server, integration::verify_logins(&s.tls, &c, "dummy"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Ok(Ok(())));
+    assert!(
+        s.exchange(
+            &[("EXAMINE \"INBOX\"", "NO")],
+            integration::verify_logins(&s.tls, &c, "dummy")
+        )
+        .await
+        .is_err()
+    );
+}
 impl Server {
     async fn script(&self, steps: &[(&str, &str)]) {
         let mut io = BufReader::new(
@@ -531,7 +694,7 @@ async fn snippets_are_bounded_and_scoped_to_cached_messages() {
         let text = format!(" 你好\r\n  世界\t{}", "📮".repeat(300));
         db.commit(
             &login,
-            Change::Content(mid, Some(text), vec![], ThreadHeaders::default()),
+            Change::Content(mid, Some(text), vec![], ThreadHeaders::default(), vec![]),
             token(),
         )
         .unwrap();
@@ -599,6 +762,7 @@ async fn clear_bodies_is_local_scoped_and_preserves_drafts() {
                 Some("cached".into()),
                 vec![file],
                 ThreadHeaders::default(),
+                vec![],
             ),
             token(),
         )
@@ -738,6 +902,100 @@ async fn batch_scoped_partial_confirmation() {
     let rows = app.list_messages(Some(a), "INBOX", None).await.unwrap();
     assert!(rows.iter().all(|m| !m.starred && m.seen == (m.id == 1)));
 }
+#[tokio::test]
+async fn move_to_named_folder_and_restore_to_inbox() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let move_to = |name: &str| app.move_to_folder_checked(1, 1, 1, name.to_owned());
+    let caps = ("CAPABILITY", "* CAPABILITY IMAP4rev1 MOVE\r\n");
+    let list = "LIST \"\" *";
+    let present = ("UID SEARCH UID 3", "* SEARCH 3\r\n");
+    let gone = ("UID SEARCH UID 3", "* SEARCH\r\n");
+    for bad in ["", "a\r\nb", &"x".repeat(1025)] {
+        assert_eq!(move_to(bad).await, Err(Error::Invalid));
+    }
+    assert_eq!(
+        app.move_to_folder_checked(1, 1, 2, "Work".into()).await,
+        Err(Error::AccountChanged)
+    );
+    assert_eq!(s.exchange(&[], move_to("inbox")).await, Err(Error::Invalid));
+    for reply in [
+        "* LIST () \"/\" \"work\"\r\n",
+        "* LIST (\\Noselect) \"/\" \"Work\"\r\n",
+        "* LIST () \"/\" \"Work\"\r\n* LIST () \"/\" \"Work\"\r\n",
+    ] {
+        assert_eq!(
+            s.exchange(&[caps, (list, reply)], move_to("Work")).await,
+            Err(Error::Unsupported)
+        );
+    }
+    let target = (list, "* LIST () \"/\" \"Work Mail\"\r\n");
+    let select = ("SELECT \"INBOX\"", SELECT);
+    let cmd = "UID MOVE 3 \"Work Mail\"";
+    assert!(
+        s.exchange(
+            &[caps, target, select, present, (cmd, "NO")],
+            move_to("Work Mail")
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        app.list_messages(None, "INBOX", None).await.unwrap().len(),
+        1
+    );
+    s.exchange(
+        &[
+            caps,
+            target,
+            select,
+            present,
+            (cmd, "* 1 EXPUNGE\r\n"),
+            gone,
+        ],
+        move_to("Work Mail"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        app.list_messages(None, "INBOX", None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let db = &app.0.store;
+    let mut synced = page(7, 1);
+    if let Change::Page {
+        folder, folders, ..
+    } = &mut synced
+    {
+        *folder = "Work Mail".into();
+        folders.push(folder.clone());
+    }
+    db.commit(&db.login(1).unwrap(), synced, token()).unwrap();
+    let id = app.list_messages(Some(1), "Work Mail", None).await.unwrap()[0].id;
+    s.exchange(
+        &[
+            caps,
+            (list, "* LIST () \"/\" \"INBOX\"\r\n"),
+            ("SELECT \"Work Mail\"", SELECT),
+            present,
+            ("UID MOVE 3 \"INBOX\"", "* 1 EXPUNGE\r\n"),
+            gone,
+        ],
+        app.move_to_folder_checked(id, 1, 1, "INBOX".into()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        app.list_messages(Some(1), "Work Mail", None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn archive_requires_unique_role_and_confirmed_move() {
     let f = Temp::new();
@@ -890,6 +1148,42 @@ async fn writes_require_valid_uid_and_safe_move() {
             .is_empty()
     );
 }
+#[tokio::test]
+async fn expunged_history_anchor_recovers_atomically() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let steps = [
+        ("LIST \"\" *", "* LIST () \"/\" \"INBOX\"\r\n"),
+        (
+            "EXAMINE \"INBOX\"",
+            "* 2 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n",
+        ),
+        ("UID FETCH 3 (UID)", ""),
+        ("FETCH 1 (UID)", "* 1 FETCH (UID 2)\r\n"),
+        ("FETCH 2 (UID)", "* 2 FETCH (UID 6)\r\n"),
+        (
+            "FETCH 1:1 (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE)",
+            "* 1 FETCH (UID 2 FLAGS () INTERNALDATE \"01-Jan-2023 12:00:00 +0000\" RFC822.SIZE 85 ENVELOPE (NIL \"older\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n",
+        ),
+    ];
+    let mut broken = steps;
+    broken[5].1 = "";
+    assert_eq!(
+        s.exchange(&broken, app.older_page(1, "INBOX".into(), 1))
+            .await,
+        Err(Error::Protocol)
+    );
+    assert_eq!(anchor_uid(&app.0.store, 1), 3);
+    assert_eq!(
+        s.exchange(&steps, app.older_page(1, "INBOX".into(), 1))
+            .await,
+        Ok(1)
+    );
+    assert_eq!(anchor_uid(&app.0.store, 1), 2);
+    assert_eq!(app.folder_summaries(1).await.unwrap()[0].cached, 1);
+}
+
 #[tokio::test]
 async fn older_and_reconnect() {
     let f = Temp::new();
@@ -1173,7 +1467,7 @@ async fn file_index_is_local_literal_and_stable() {
             .collect();
         db.commit(
             &login,
-            Change::Content(mid, None, files, ThreadHeaders::default()),
+            Change::Content(mid, None, files, ThreadHeaders::default(), vec![]),
             token(),
         )
         .unwrap();
@@ -1206,16 +1500,76 @@ async fn file_index_is_local_literal_and_stable() {
             .is_empty()
     );
 }
+fn section_reply(uid: u32, path: &str, data: &str) -> String {
+    format!(
+        "* 1 FETCH (UID {uid} BODY[{path}] {{{}}}\r\n{data})\r\n",
+        data.len()
+    )
+}
+fn plain_meta(header: &str, text: &str) -> String {
+    format!(
+        "* 1 FETCH (UID 159 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"8BIT\" {} 1) BODY[HEADER] {{{}}}\r\n{header})\r\n",
+        text.len(),
+        header.len()
+    )
+}
+fn mixed_meta(subtype: &str, text: &str, name: &str, header: bool) -> String {
+    let h = if header {
+        " BODY[HEADER] {14}\r\nSubject: x\r\n\r\n"
+    } else {
+        ""
+    };
+    format!(
+        "* 1 FETCH (UID 3 BODYSTRUCTURE ((\"TEXT\" \"{subtype}\" NIL NIL NIL \"7BIT\" {} 1)(\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"BASE64\" 8 NIL (\"ATTACHMENT\" (\"FILENAME\" \"{name}\"))) \"MIXED\"){h})\r\n",
+        text.len()
+    )
+}
+const META: &str = "UID FETCH 3 (UID BODYSTRUCTURE BODY.PEEK[HEADER])";
+const SAVE_META: &str = "UID FETCH 3 (UID BODYSTRUCTURE)";
+#[tokio::test]
+async fn html_projection_is_inert_and_clears_with_body() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let text = r#"<head><style>url(http://untrusted.invalid)</style></head><h1 onclick="bad()">标题</h1><script>evil()</script><form>hidden</form><img srcset="local"><p><b>粗体</b> &amp; <a href="file:///bad">链接</a></p><blockquote>引用</blockquote><iframe>hidden</iframe>"#;
+    let meta = mixed_meta("HTML", text, "sample.bin", true);
+    let reply = section_reply(3, "1", text);
+    s.exchange(
+        &[
+            ("EXAMINE \"INBOX\"", SELECT),
+            (META, &meta),
+            ("UID FETCH 3 (UID BODY.PEEK[1])", &reply),
+        ],
+        app.get_message(1),
+    )
+    .await
+    .unwrap();
+    let runs = app.cached_format(1).await.unwrap();
+    assert!(runs[0].heading);
+    assert!(runs.iter().any(|r| r.bold && r.text.contains("粗体")));
+    assert!(runs.iter().any(|r| r.quote));
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "标题\n粗体 & 链接\n引用"
+    );
+    assert_eq!(app.clear_cached_bodies(1, 1).await.unwrap(), 1);
+    assert!(app.cached_format(1).await.unwrap().is_empty());
+    assert!(reading::project(&"<b>".repeat(60)).is_empty());
+    assert!(reading::project(&"x".repeat(524289)).is_empty());
+}
+
 #[tokio::test]
 async fn empty_body_keeps_attachment_access() {
     let f = Temp::new();
     let s = Server::new().await;
     let app = s.seeded(&f).await;
-    let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<img src='https://example.test/x'>\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=sample.bin\r\n\r\nabc\r\n--b--\r\n";
-    let reply = format!("* 1 FETCH (UID 3 BODY[] {{{}}}\r\n{raw})\r\n", raw.len());
+    let text = "<img src='https://example.test/x'>";
+    let meta = mixed_meta("HTML", text, "sample.bin", true);
+    let reply = section_reply(3, "1", text);
     let steps = [
         ("EXAMINE \"INBOX\"", SELECT),
-        ("UID FETCH 3 (UID BODY.PEEK[])", reply.as_str()),
+        (META, &meta),
+        ("UID FETCH 3 (UID BODY.PEEK[1])", reply.as_str()),
     ];
     assert_eq!(s.exchange(&steps, app.get_message(1)).await.unwrap(), "");
     let parts = app.cached_attachments(1).await.unwrap();
@@ -1224,15 +1578,93 @@ async fn empty_body_keeps_attachment_access() {
     assert_eq!(app.cached_body(1).await.unwrap(), "");
 }
 #[tokio::test]
+async fn nested_sections_skip_unselected_files_and_reject_wrong_payload() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let structure = r#"(("APPLICATION" "PDF" NIL NIL NIL "BASE64" 40000000 NIL ("ATTACHMENT" ("FILENAME" "big.pdf")))(("TEXT" "PLAIN" NIL NIL NIL "7BIT" 4 1)("TEXT" "PLAIN" NIL NIL NIL "QUOTED-PRINTABLE" 5 1 NIL ("ATTACHMENT" ("FILENAME*" "utf-8''%E4%B8%AD.txt"))) "MIXED") "MIXED")"#;
+    let meta = format!(
+        "* 1 FETCH (UID 3 BODYSTRUCTURE {structure} BODY[HEADER] {{14}}\r\nSubject: x\r\n\r\n)\r\n"
+    );
+    let save = format!("* 1 FETCH (UID 3 BODYSTRUCTURE {structure})\r\n");
+    let steps = [("EXAMINE \"INBOX\"", SELECT), (META, meta.as_str())];
+    let files = s.exchange(&steps, app.list_attachments(1)).await.unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[1].name, "中.txt");
+    assert_eq!(app.cached_body(1).await, Err(Error::NotCached));
+    let text = section_reply(3, "2.1", "safe");
+    assert_eq!(
+        s.exchange(
+            &[
+                steps[0],
+                steps[1],
+                ("UID FETCH 3 (UID BODY.PEEK[2.1])", &text)
+            ],
+            app.get_message(1)
+        )
+        .await
+        .unwrap(),
+        "safe"
+    );
+    let saved = Arc::new(Lock::new(vec![]));
+    let target = || Staged {
+        data: vec![],
+        saved: saved.clone(),
+        fail: false,
+    };
+    let info = (SAVE_META, save.as_str());
+    assert_eq!(
+        s.exchange(
+            &[steps[0], info],
+            app.save_attachment(1, files[0].part, target())
+        )
+        .await,
+        Err(Error::Limit)
+    );
+    let changed = save.replace("txt", "csv");
+    assert_eq!(
+        s.exchange(
+            &[steps[0], (SAVE_META, &changed)],
+            app.save_attachment(1, files[1].part, target())
+        )
+        .await,
+        Err(Error::Stale)
+    );
+    for (path, data, expected) in [
+        ("2.1", "A=00B", Err(Error::Protocol)),
+        ("2.2", "A=00", Err(Error::Protocol)),
+        ("2.2", "A=00B", Ok(3)),
+    ] {
+        let payload = section_reply(3, path, data);
+        assert!(saved.lock().unwrap().is_empty());
+        assert_eq!(
+            s.exchange(
+                &[
+                    steps[0],
+                    info,
+                    ("UID FETCH 3 (UID BODY.PEEK[2.2])", &payload)
+                ],
+                app.save_attachment(1, files[1].part, target())
+            )
+            .await,
+            expected
+        );
+    }
+    assert_eq!(*saved.lock().unwrap(), b"A\0B");
+}
+
+#[tokio::test]
 async fn attachment_only_on_request() {
     let f = Temp::new();
     let s = Server::new().await;
     let app = s.seeded(&f).await;
-    let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nsafe\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"../bad.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n--b--\r\n";
-    let reply = format!("* 1 FETCH (UID 3 BODY[] {{{}}}\r\n{raw})\r\n", raw.len());
+    let text = "safe";
+    let meta = mixed_meta("PLAIN", text, "../bad.txt", true);
+    let reply = section_reply(3, "1", text);
     let steps = [
         ("EXAMINE \"INBOX\"", SELECT),
-        ("UID FETCH 3 (UID BODY.PEEK[])", reply.as_str()),
+        (META, &meta),
+        ("UID FETCH 3 (UID BODY.PEEK[1])", reply.as_str()),
     ];
     assert_eq!(
         s.exchange(&steps, app.get_message(1)).await.unwrap().trim(),
@@ -1241,8 +1673,15 @@ async fn attachment_only_on_request() {
     let parts = app.list_attachments(1).await.unwrap();
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].name, "attachment.bin");
-    assert_eq!(parts[0].size, 4);
+    assert_eq!(parts[0].size, 8);
     assert_eq!(parts, app.list_attachments(1).await.unwrap());
+    let save_meta = mixed_meta("PLAIN", text, "../bad.txt", false);
+    let bytes = section_reply(3, "2", "AAEC/w==");
+    let steps = [
+        ("EXAMINE \"INBOX\"", SELECT),
+        (SAVE_META, &save_meta),
+        ("UID FETCH 3 (UID BODY.PEEK[2])", &bytes),
+    ];
     let saved = Arc::new(Lock::new(vec![]));
     let target = |fail| Staged {
         data: vec![],
@@ -1282,7 +1721,7 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        3
+        5
     );
 }
 

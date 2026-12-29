@@ -80,12 +80,15 @@ async fn receive_reply_and_partial_acceptance() {
         let mid = app.list_messages(Some(a), "INBOX", None).await.unwrap()[0].id;
         assert!(matches!(app.reply(b, mid).await, Err(Error::Stale)));
         let raw = "From: author@example.test\r\nReply-To: reply@example.test\r\nBcc: hidden@example.test\r\nMessage-ID: <parent@example.test>\r\nReferences: <old@example.test>\r\nContent-Type: text/plain\r\n\r\noriginal";
-        let reply = format!("* 53 FETCH (UID 159 BODY[] {{{}}}\r\n{raw})\r\n", raw.len());
+        let (header, text) = raw.split_once("\r\n\r\n").unwrap();
+        let meta = plain_meta(&format!("{header}\r\n\r\n"), text);
+        let reply = section_reply(159, "1", text);
         let mut d = s
             .exchange(
                 &[
                     ("EXAMINE \"INBOX\"", SELECT),
-                    ("UID FETCH 159 (UID BODY.PEEK[])", &reply),
+                    ("UID FETCH 159 (UID BODYSTRUCTURE BODY.PEEK[HEADER])", &meta),
+                    ("UID FETCH 159 (UID BODY.PEEK[1])", &reply),
                 ],
                 app.reply(a, mid),
             )

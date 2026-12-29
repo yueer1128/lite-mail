@@ -1,5 +1,52 @@
 use super::*;
 
+/// One-shot direct check. Never opens a store or submits mail.
+pub async fn verify_qq(address: String, code: Zeroizing<String>) -> Result<Result<()>> {
+    let c = Config::qq(address, Route::Direct)?;
+    if code.is_empty() || code.len() > 128 || !code.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(Error::Invalid);
+    }
+    verify_logins(&Backend::tls_connector()?, &c, &code).await
+}
+
+// Outer error stops the check before SMTP. Inner result is SMTP only.
+pub(crate) async fn verify_logins(
+    tls: &TlsConnector,
+    c: &Config,
+    code: &str,
+) -> Result<Result<()>> {
+    use tokio::io::AsyncReadExt;
+    use tokio::time::timeout;
+    let deadline = Duration::from_secs(30);
+    timeout(deadline, async {
+        let stream = network::open(tls, c.route, &c.imap_host, c.imap_port).await?;
+        let (rx, tx) = tokio::io::split(stream);
+        let mut client = async_imap::Client::new(tokio::io::join(rx.take(65536), tx));
+        client
+            .read_response()
+            .await
+            .map_err(|_| Error::Offline)?
+            .ok_or(Error::Offline)?;
+        let mut session = client
+            .login(&c.login, code)
+            .await
+            .map_err(|(e, _)| match e {
+                async_imap::error::Error::No(_) => Error::Auth,
+                _ => Error::from(e),
+            })?;
+        session.examine("INBOX").await?;
+        session.logout().await.map_err(Error::from)
+    })
+    .await
+    .map_err(|_| Error::Timeout)??;
+    Ok(timeout(deadline, async {
+        let stream = network::open(tls, c.route, &c.smtp_host, c.smtp_port).await?;
+        smtp::verify(stream, c, code).await
+    })
+    .await
+    .unwrap_or(Err(Error::Timeout)))
+}
+
 #[derive(serde::Serialize)]
 pub struct FolderSummary {
     pub name: String,
@@ -230,5 +277,83 @@ mod tests {
         );
         eprintln!("imap.qq.com:993 {imap:?} smtp.qq.com:465 {smtp:?}");
         assert!(imap.is_ok() && smtp.is_ok());
+    }
+}
+
+#[cfg(test)]
+mod provider_probe {
+    use super::*;
+    use async_imap::imap_proto::{Capability, Response, Status};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    async fn capabilities(
+        io: tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
+    ) -> Result<bool> {
+        let mut reader = BufReader::new(io.take(65536));
+        let mut line = Vec::new();
+        let mut rev = false;
+        for n in 0..32 {
+            line.clear();
+            if reader
+                .read_until(b'\n', &mut line)
+                .await
+                .map_err(|_| Error::Offline)?
+                == 0
+            {
+                return Err(Error::Offline);
+            }
+            let (rest, response) = Response::parse(&line).map_err(|_| Error::Protocol)?;
+            if !rest.is_empty() {
+                return Err(Error::Protocol);
+            }
+            match response {
+                Response::Data {
+                    status: Status::Ok, ..
+                } if n == 0 => {
+                    reader
+                        .get_mut()
+                        .get_mut()
+                        .write_all(b"P1 CAPABILITY\r\n")
+                        .await
+                        .map_err(|_| Error::Offline)?;
+                }
+                Response::Capabilities(caps) if n > 0 => {
+                    rev = caps.contains(&Capability::Imap4rev1)
+                }
+                Response::Done {
+                    tag,
+                    status: Status::Ok,
+                    ..
+                } if tag.0 == "P1" => return Ok(rev),
+                _ => return Err(Error::Protocol),
+            }
+        }
+        Err(Error::Limit)
+    }
+
+    #[tokio::test]
+    #[ignore = "Official QQ and NetEase direct TLS, CAPABILITY and EHLO only. No credentials."]
+    async fn provider_handshakes() {
+        let tls = Backend::tls_connector().unwrap();
+        let mut passed = true;
+        for domain in ["qq.com", "163.com", "126.com", "yeah.net"] {
+            let c = Config::provider(format!("probe@{domain}"), Route::Direct).unwrap();
+            for (host, port) in [(c.imap_host, c.imap_port), (c.smtp_host, c.smtp_port)] {
+                let start = std::time::Instant::now();
+                let result = tokio::time::timeout(Duration::from_secs(12), async {
+                    let stream = network::open(&tls, c.route, &host, port).await?;
+                    if port == 993 {
+                        capabilities(stream).await
+                    } else {
+                        smtp::probe_ehlo(stream).await
+                    }
+                })
+                .await
+                .unwrap_or(Err(Error::Timeout));
+                eprintln!("{host}:{port} {result:?} {:?}", start.elapsed());
+                passed &= result == Ok(true);
+            }
+        }
+        assert!(passed);
     }
 }

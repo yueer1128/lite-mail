@@ -35,6 +35,7 @@ pub struct Attachment {
     pub part: u32,
     pub name: String,
     pub media_type: String,
+    /// IMAP transfer octets. Saving returns the actual decoded length.
     pub size: u64,
 }
 #[derive(serde::Serialize)]
@@ -63,6 +64,7 @@ pub(super) enum Edit {
 pub(super) enum MoveTarget {
     Trash,
     Archive,
+    Folder(String),
 }
 #[derive(Clone, Copy)]
 pub(super) enum PartRequest {
@@ -184,9 +186,12 @@ impl Backend {
     pub async fn folder_summaries(&self, account: i64) -> Result<Vec<FolderSummary>> {
         self.0.local(move |db| db.folder_summaries(account)).await
     }
-    /// Use the oldest UID, not the last date-sorted row (INTERNALDATE may be backdated).
+    /// Continue from the oldest UID in the newest contiguous sync range.
     pub async fn older_page(&self, account: i64, folder: String, version: i64) -> Result<u32> {
-        let id = self.0.local(move |db| db.oldest(account, folder)).await?;
+        let id = self
+            .0
+            .local(move |db| db.history_anchor(account, folder))
+            .await?;
         let (outcome, _) = self
             .checked_operation(id, Some((account, version)), |loc| {
                 Request::Page(loc.folder.clone(), Some(loc))
@@ -280,6 +285,20 @@ impl Backend {
     }
     pub async fn archive_checked(&self, id: i64, account: i64, version: i64) -> Result<()> {
         self.move_checked(id, Some((account, version)), MoveTarget::Archive)
+            .await
+    }
+    /// The destination is the raw IMAP name, never a translated display label.
+    pub async fn move_to_folder_checked(
+        &self,
+        id: i64,
+        account: i64,
+        version: i64,
+        folder: String,
+    ) -> Result<()> {
+        if folder.is_empty() || folder.len() > 1024 || folder.contains(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        self.move_checked(id, Some((account, version)), MoveTarget::Folder(folder))
             .await
     }
     async fn move_checked(

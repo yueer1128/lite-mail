@@ -140,3 +140,9 @@ dialog{max-height:94vh;overflow:auto}
   .single:not(.collapsed) section,.single:not(.collapsed) main,.single #sideGrip{display:none}
   .actions{flex-wrap:wrap}
 }
+
+#text .mail-heading{font-size:1.28em;font-weight:650;line-height:1.9}
+#text .mail-bold{font-weight:700}
+#text .mail-italic{font-style:italic}
+#text .mail-quote{color:var(--muted);border-inline-start:3px solid var(--line);padding-inline-start:.65em}
+#text .mail-code{font-family:Consolas,monospace;background:var(--hover)}

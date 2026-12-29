@@ -229,7 +229,12 @@ async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply
             size: f.size,
         })
         .collect();
-    Ok(actions::Reading { text, files })
+    let format = app.backend.cached_format(mid).await?;
+    Ok(actions::Reading {
+        text,
+        files,
+        format,
+    })
 }
 #[tauri::command]
 async fn refresh(app: State<'_, Desktop>, account: String, folder: Option<String>) -> Reply<()> {

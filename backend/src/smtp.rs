@@ -66,29 +66,7 @@ pub(super) async fn deliver(core: &Core, sub: &mut Submission, started: &mut boo
         return Err(Error::Unsupported);
     }
     let io = network::open(&core.tls, c.route, &c.smtp_host, c.smtp_port).await?;
-    let mut conn = AsyncSmtpConnection::connect_with_transport(
-        Box::new(SmtpStream(io)),
-        &ClientId::Domain("localhost".into()),
-    )
-    .await
-    .map_err(classify)?;
-    sub.report.stage = SendStage::Authenticate;
-    let auth = conn
-        .auth(
-            &[Mechanism::Plain, Mechanism::Login],
-            &Credentials::new(c.login.clone(), sub.login.password.to_string()),
-        )
-        .await
-        .map_err(|e| {
-            if e.is_permanent() {
-                Error::Auth
-            } else {
-                classify(e)
-            }
-        })?;
-    if !auth.has_code(235) {
-        return Err(Error::Auth);
-    }
+    let mut conn = authenticate(io, c, &sub.login.password, &mut sub.report.stage).await?;
     sub.report.stage = SendStage::Envelope;
     let mut options = vec![];
     if !sub.wire.is_ascii() {
@@ -144,5 +122,58 @@ pub(super) async fn deliver(core: &Core, sub: &mut Submission, started: &mut boo
     if !response.has_code(250) {
         return Err(Error::SendUnknown);
     }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) async fn probe_ehlo(io: Verified) -> Result<bool> {
+    let mut conn = AsyncSmtpConnection::connect_with_transport(
+        Box::new(SmtpStream(io)),
+        &ClientId::Domain("localhost".into()),
+    )
+    .await
+    .map_err(classify)?;
+    let auth = [Mechanism::Plain, Mechanism::Login]
+        .into_iter()
+        .any(|m| conn.server_info().supports_auth_mechanism(m));
+    conn.quit().await.map_err(classify)?;
+    Ok(auth)
+}
+
+async fn authenticate(
+    io: Verified,
+    c: &Config,
+    password: &str,
+    stage: &mut SendStage,
+) -> Result<AsyncSmtpConnection> {
+    let mut conn = AsyncSmtpConnection::connect_with_transport(
+        Box::new(SmtpStream(io)),
+        &ClientId::Domain("localhost".into()),
+    )
+    .await
+    .map_err(classify)?;
+    *stage = SendStage::Authenticate;
+    let auth = conn
+        .auth(
+            &[Mechanism::Plain, Mechanism::Login],
+            &Credentials::new(c.login.clone(), password.to_string()),
+        )
+        .await
+        .map_err(|e| {
+            if e.is_permanent() {
+                Error::Auth
+            } else {
+                classify(e)
+            }
+        })?;
+    if !auth.has_code(235) {
+        return Err(Error::Auth);
+    }
+    Ok(conn)
+}
+pub(super) async fn verify(io: Verified, c: &Config, password: &str) -> Result<()> {
+    let mut stage = SendStage::Connect;
+    let mut conn = authenticate(io, c, password, &mut stage).await?;
+    conn.quit().await.map_err(classify)?;
     Ok(())
 }

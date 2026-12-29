@@ -4,14 +4,14 @@ function scheduleOptions(id){
   try{
     const v=JSON.parse(localStorage.getItem("auto."+id));
     if(v&&[0,5,15,30,60].includes(v.minutes))
-      return {minutes:v.minutes,startup:v.startup===true,notify:v.notify===true};
+      return {minutes:v.minutes,startup:v.startup===true,notify:v.notify===true,seen:v.seen===true};
   }catch{}
-  return {minutes:0,startup:false,notify:false};
+  return {minutes:0,startup:false,notify:false,seen:false};
 }
 async function restoreSchedule(id,launch){
   const options=scheduleOptions(id);
   if(!options.minutes&&!(launch&&options.startup))return;
-  try{await invoke("schedule",{account:id,...options,startup:launch&&options.startup})}
+  try{await invoke("schedule",{account:id,minutes:options.minutes,notify:options.notify,startup:launch&&options.startup})}
   catch(e){syncErrors.set(id,why(e));renderAccounts()}
 }
 function forgetSchedule(id){
@@ -30,6 +30,7 @@ function selectSchedule(){
   $("interval").value=String(prefs.minutes);
   $("startup").checked=prefs.startup;
   $("attention").checked=prefs.notify;
+  $("autoSeen").checked=prefs.seen;
   $("autoError").textContent="";
 }
 $("automatic").onclick=()=>{
@@ -43,15 +44,17 @@ $("autoCancel").onclick=()=>$("schedule").close();
 $("schedule").oncancel=e=>{if($("autoSave").disabled)e.preventDefault()};
 $("autoSave").onclick=async()=>{
   const id=$("autoAccount").value;
-  const prefs={minutes:Number($("interval").value),startup:$("startup").checked,notify:$("attention").checked};
+  const prefs={minutes:Number($("interval").value),startup:$("startup").checked,notify:$("attention").checked,seen:$("autoSeen").checked};
   const controls=$("schedule").querySelectorAll("button,input,select");
   controls.forEach(el=>el.disabled=true);
   try{
-    await invoke("schedule",{account:id,...prefs,startup:false});
+    const previous=scheduleOptions(id);
+    if(previous.seen===prefs.seen||previous.minutes!==prefs.minutes||previous.notify!==prefs.notify)
+      await invoke("schedule",{account:id,minutes:prefs.minutes,notify:prefs.notify,startup:false});
     localStorage.setItem("auto."+id,JSON.stringify(prefs));
     $("schedule").close();
-    $("notice").textContent=prefs.minutes?"已设置每 "+prefs.minutes+" 分钟检查一次。":
-      prefs.startup?"定时检查已关闭，下次启动时检查一次。":"已关闭该账号的自动收信。";
+    $("notice").textContent=address(id)+" · "+(prefs.minutes?"每 "+prefs.minutes+" 分钟检查一次。":
+      prefs.startup?"下次启动时检查一次。":"仅手动收信。")+(prefs.seen?"打开邮件后自动标为已读。":"手动标记已读。");
   }catch(e){$("autoError").textContent=why(e)}
   finally{controls.forEach(el=>el.disabled=false)}
 };

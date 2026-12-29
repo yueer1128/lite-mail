@@ -115,12 +115,19 @@ pub async fn change_message(
     message: String,
     action: String,
     value: bool,
+    destination: Option<String>,
 ) -> Reply<Option<(bool, bool)>> {
     let mid = id(&message)?;
     let account = id(&account)?;
     let version = id(&version)?;
     let expected = Some((account, version));
     let flag = match action.as_str() {
+        "move" if value => {
+            app.backend
+                .move_to_folder_checked(mid, account, version, destination.ok_or(Error::Invalid)?)
+                .await?;
+            return Ok(None);
+        }
         "archive" if value => {
             app.backend.archive_checked(mid, account, version).await?;
             return Ok(None);
@@ -148,6 +155,7 @@ pub struct FileInfo {
 }
 #[derive(Serialize)]
 pub struct Reading {
+    pub format: Vec<lite_mail::Run>,
     pub text: String,
     pub files: Vec<FileInfo>,
 }

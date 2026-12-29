@@ -117,6 +117,9 @@ def run(folder,empty=False,recovery=False):
                     if js("document.body.matches('.single.reading')"):
                         js("$('back').click()")
                     visible('settings','write','add','refresh')
+                    js("$('automatic').click()")
+                    visible('autoSeen','autoSave','autoCancel')
+                    js("$('autoCancel').click()")
                     visible('appearance')
                     js("$('appearance').click()")
                     visible('resetLayout','appearanceDone')
@@ -211,6 +214,11 @@ def run(folder,empty=False,recovery=False):
             print('empty onboarding passed')
             return
         assert js("document.querySelectorAll('.row').length")==50
+        # Treat even a malicious cached run as text. No remote markup reaches a parser.
+        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db,db:
+            runs=[dict(text=text,bold=False,heading=heading,italic=False,code=False,quote=False)
+                  for text,heading in [('安全排版',True),(attack,False)]]
+            db.execute('INSERT OR REPLACE INTO body_format VALUES(5000,?)',(json.dumps(runs),))
         call('Network.enable')
         js("document.querySelector('.row').click()")
         wait("document.querySelector('#text').textContent.startsWith('<img')")
@@ -220,6 +228,16 @@ def run(folder,empty=False,recovery=False):
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
         assert events==['http://ipc.localhost/body']
         events.clear()
+        before_files=set((folder/'Lite-Mail').rglob('*'))
+        js("$('formatBody').click()")
+        wait("$('text').querySelector('.mail-heading')?.textContent==='安全排版'")
+        time.sleep(.4)
+        assert js("!window.pwned && $('text').querySelectorAll('*').length===2 && !$('text').querySelector(':not(span)') && $('text').textContent.includes('<script>')")
+        assert not events, events
+        assert not (set((folder/'Lite-Mail').rglob('*'))-before_files)
+        js("$('formatBody').click()")
+        assert js("$('text').childElementCount===0 && $('text').textContent.startsWith('<img')")
+        print('inert formatted reading passed',flush=True)
         height=js("current.offsetHeight")
         js("""$('appearance').click();
               document.querySelector('input[value=dark]').click();
@@ -381,6 +399,51 @@ def run(folder,empty=False,recovery=False):
         js("$('all').click()")
         wait("$('rows').childElementCount===50")
         print('per-account timer, startup error, alert and preview preservation passed',flush=True)
+        assert js("!scheduleOptions('1').seen")
+        events.clear()
+        js("$('automatic').click();$('autoSeen').click();$('autoSave').click()")
+        wait("!$('schedule').open && scheduleOptions('1').seen")
+        assert js("!scheduleOptions('2').seen && !scheduleOptions('1').minutes")
+        assert not events,events
+        js("""(async()=>{
+          const el=document.querySelector('[data-mid="4998"]'), original=fetchBody;
+          fetchBody=async()=>{throw {message:'read failed',retryable:true}};
+          try{await openBody(rowData.get(el),el,true)}finally{fetchBody=original}
+        })()""")
+        assert js("$('text').textContent==='read failed'")
+        time.sleep(1.15)
+        js("0")
+        assert not events,events
+        js("""document.querySelector('[data-mid="4998"]').click()""")
+        wait("$('text').textContent.startsWith('正文 4998')")
+        js("""document.querySelector('[data-mid="4996"]').click()""")
+        wait("$('text').textContent.startsWith('正文 4996')")
+        time.sleep(1.15)
+        js("0")
+        assert not any(url.endswith('/change_message') for url in events),events
+        # The synthetic account has no usable credentials. A failed write keeps the row unread.
+        js("""document.querySelector('[data-mid="4998"]').click()""")
+        wait("$('actionError').textContent.includes('自动标记已读失败')")
+        assert events.count('http://ipc.localhost/change_message')==1,events
+        assert js("current.classList.contains('unread') && !$('seen').disabled")
+        # Simulate the server-confirmed result to check the unread filter and retained body.
+        js("""window.originalChange=changeMessage;window.seenCalls=[];
+          changeMessage=async(target,mid,action,value)=>{
+            seenCalls.push([target.account,mid,action,value]);return [true,false]
+          };
+          document.querySelector('[data-filter=unread]').click()""")
+        wait("$('rows').childElementCount===50")
+        js("""document.querySelector('[data-mid="4998"]').click()""")
+        wait("$('seen').textContent==='标为未读' && !pendingSeen.size")
+        assert js("seenCalls")==[['1','4998','seen',True]]
+        assert js("current.isConnected && !current.classList.contains('unread') && $('text').textContent.startsWith('正文 4998')")
+        js("""document.querySelector('[data-mid="4996"]').click()""")
+        assert js("""!document.querySelector('[data-mid="4998"]')""")
+        js("changeMessage=window.originalChange;$('automatic').click();$('autoSeen').click();$('autoSave').click()")
+        wait("!$('schedule').open && !scheduleOptions('1').seen")
+        js("$('all').click()")
+        wait("$('rows').childElementCount===50")
+        print('opt-in read marking, rapid switch, account isolation, failed write and unread view passed',flush=True)
         js("sync([accounts[0].account_id]);0")
         wait("!busy && document.querySelectorAll('#accounts .failed').length===1")
         assert js("document.querySelectorAll('.row').length===50")
