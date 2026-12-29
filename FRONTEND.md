@@ -134,9 +134,11 @@
 | 命令 | 参数 | 行为 |
 |---|---|---|
 | inboxes | 无 | 本地账号、版本、路由类型、最近成功时间、缓存总数与未读数。不取凭据 |
-| messages | account、term、filter、before | 仅 INBOX，账号为空则统一查询。filter 支持 all（默认）、unread、starred。返回 items、next、envelopes、cached_bodies。最多保留 64 个游标，切换筛选时重新查第一页 |
+| folders | account | 已发现文件夹、本地缓存数、未读数与同步时间 |
+| older | account、version、folder | 按最小 UID 向前同步一页，返回锚点之前的邮件数 |
+| messages | account、folder、term、filter、before | 默认 INBOX，账号为空时仅统一查询 INBOX。filter 支持 all（默认）、unread、starred。返回 items、next、envelopes、cached_bodies。最多保留 64 个游标，切换筛选时重新查第一页 |
 | body | message、download | 先传 false 读取缓存，未命中且 180 毫秒后仍选中时自动传 true。网络错误可手动重试 |
-| refresh | account | 指定账号手动同步，网络错误保留缓存 |
+| refresh | account、folder | 指定账号手动同步，网络错误保留缓存 |
 | add_provider | address、code、mode、proxy | 仅接受 qq.com、163.com、126.com 和 yeah.net 固定端点，代理须为 IP 和端口。新增后界面单独调用刷新。ACCOUNT_EXISTS 禁止覆盖 |
 | probe、configure、remove_account | account、version 和对应表单字段 | 候选连接只测 TLS。保存时验证配置版本。移除前核对草稿 |
 | change_message、download_file | 本地邮件 ID 与操作参数 | 标志和移动绑定账号、版本。另存时传部件编号，不传路径 |

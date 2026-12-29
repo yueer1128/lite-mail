@@ -1,5 +1,13 @@
 use super::*;
 
+#[derive(serde::Serialize)]
+pub struct FolderSummary {
+    pub name: String,
+    pub refreshed: Option<i64>,
+    pub cached: u64,
+    pub unread: Option<u64>,
+}
+
 pub struct InboxSummary {
     pub account: i64,
     pub address: String,

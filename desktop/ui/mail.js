@@ -7,6 +7,33 @@ const system = matchMedia("(prefers-color-scheme:dark)");
 let theme = 0, accounts = [], account = null, current = null, next = null;
 let generation = 0, reading = 0, timer, busy = false;
 let filter="all";
+let folder="INBOX",folderSeq=0,folderInfo=[],historyDone=false;
+// Decode IMAP modified UTF-7 for display only. Keep the server name as the key.
+function folderLabel(name){
+  if(name==="INBOX")return "收件箱";
+  return name.replace(/&([A-Za-z0-9+,]*)-/g,(raw,code)=>{
+    if(!code)return "&";
+    try{
+      const bytes=Uint8Array.from(atob(code.replaceAll(",","/")),c=>c.charCodeAt(0));
+      const label=new TextDecoder("utf-16be",{fatal:true}).decode(bytes);
+      return /[\x00-\x1f\x7f]/.test(label)?raw:label;
+    }catch{return raw}
+  });
+}
+async function loadFolders(){
+  const seq=++folderSeq;
+  $("folders").hidden=!account;
+  if(!account)return;
+  try{
+    const data=await invoke("folders",{account});
+    if(seq!==folderSeq)return;
+    folderInfo=data;
+    if(!data.some(f=>f.name==="INBOX"))data.unshift({name:"INBOX",unread:null});
+    $("folders").replaceChildren(...data.map(f=>new Option(folderLabel(f.name)+
+      (f.unread===null?" · 未同步":" · 本地 "+f.cached+" 封，未读 "+f.unread),f.name)));
+    $("folders").value=folder;
+  }catch(e){if(seq===folderSeq)$("notice").textContent=why(e)}
+}
 const syncing=new Set(),syncErrors=new Map();
 const address = id => accounts.find(a => a.account_id === id)?.address || "";
 const fmt = seconds => new Date(seconds * 1000).toLocaleString("zh-CN",{dateStyle:"short",timeStyle:"short"});
@@ -69,15 +96,20 @@ for(const button of $("filters").children)button.onclick=()=>{
   setFilter(button.dataset.filter);
   list();
 };
-function choose(id){
+function choose(id,name="INBOX"){
   clearTimeout(timer);
+  if(account!==id){folderInfo=[];$("folders").replaceChildren()}
   account=id;
+  folder=name;
+  historyDone=false;
   setFilter("all");
   $("search").value="";
   $("notice").textContent="";
   renderAccounts();
+  loadFolders();
   list();
 }
+$("folders").onchange=()=>choose(account,$("folders").value);
 function row(m){
   const sender=m.sender||"未知发件人";
   const el=node("button","row"+(m.seen?"":" unread"),"");
@@ -92,7 +124,7 @@ function row(m){
 }
 async function list(append=false){
   const seq=++generation, term=$("search").value.trim();
-  $("more").hidden=true;
+  $("older").hidden=$("more").hidden=true;
   if(!append){
     next=null;
     $("rows").replaceChildren();
@@ -105,19 +137,22 @@ async function list(append=false){
     return;
   }
   try{
-    const page=await invoke("messages",{account,term,filter,before:next});
+    const page=await invoke("messages",{account,folder,term,filter,before:next});
     if(seq!==generation)return;
     $("coverage").textContent=(term?"仅搜索本地缓存 · ":"本地 ")+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
     const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
     for(const item of page.items)if(!seen.has(item.id))$("rows").append(row(item));
     next=page.next;
     $("more").hidden=!next;
+    $("older").hidden=!!next||!account||!!term||filter!=="all"||!page.envelopes||historyDone;
     if(!$("rows").childElementCount){
-      const synced=accounts.filter(a=>!account||a.account_id===account).every(a=>a.last_refresh!==null);
+      const synced=folder==="INBOX"?accounts.filter(a=>!account||a.account_id===account).every(a=>a.last_refresh!==null):
+        !!folderInfo.find(f=>f.name===folder)?.refreshed;
       const empty={unread:"暂无未读邮件",starred:"暂无星标邮件"}[filter];
-      showEmpty(term?"未找到匹配邮件":!synced?"尚无本地缓存":empty||"收件箱为空",
-        term?"仅搜索当前筛选范围内的本地发件人、主题和已缓存正文。":"点击刷新可联网同步收件箱。");
+      showEmpty(term?"未找到匹配邮件":!synced?"尚无本地缓存":empty||"文件夹为空",
+        term?"仅搜索当前筛选范围内的本地发件人、主题和已缓存正文。":"点击刷新可联网同步当前文件夹。");
     }
+    return true;
   }catch(e){if(seq===generation)$("notice").textContent=why(e)}
 }
 const pendingBodies=new Map();
@@ -171,28 +206,57 @@ async function openBody(m,el,download=false){
     $("download").onclick=()=>openBody(m,current,true);
   }
 }
-async function sync(ids){
+async function sync(ids,target="INBOX"){
   if(busy)return;
   busy=true;
   $("refresh").disabled=true;
   $("add").disabled=true;
-  $("notice").textContent="正在同步收件箱…";
+  $("notice").textContent="正在同步"+folderLabel(target)+"…";
   for(const id of ids){syncErrors.delete(id);syncing.add(id)}
   renderAccounts();
   try{
     const failures=[];
     await Promise.all(ids.map(async id=>{
-      try{await invoke("refresh",{account:id})}
+      try{await invoke("refresh",{account:id,folder:target})}
       catch(e){syncErrors.set(id,why(e));failures.push(address(id)+" · "+why(e))}
       finally{syncing.delete(id);renderAccounts()}
     }));
     accounts=await invoke("inboxes");
     $("notice").textContent=failures.join(" / ");
-    if(failures.length<ids.length && (!account||ids.includes(account)))await list();
+    if(failures.length<ids.length && folder===target && (!account||ids.includes(account))){
+      historyDone=false;
+      await loadFolders();
+      await list();
+    }
   }catch(e){$("notice").textContent=why(e)}
   finally{busy=false;$("add").disabled=false;renderAccounts()}
 }
-$("refresh").onclick=()=>sync(account?[account]:accounts.map(a=>a.account_id));
+$("refresh").onclick=()=>sync(account?[account]:accounts.map(a=>a.account_id),folder);
+$("older").onclick=async()=>{
+  if(!account||busy||next)return;
+  const seq=generation,top=$("scroll").scrollTop,count=$("rows").childElementCount;
+  busy=true;
+  $("older").disabled=$("refresh").disabled=$("add").disabled=true;
+  $("notice").textContent="正在加载更早邮件…";
+  try{
+    const total=await invoke("older",{...versioned(account),folder});
+    accounts=await invoke("inboxes");
+    $("notice").textContent="";
+    if(seq!==generation)return;
+    historyDone=total<=50;
+    $("notice").textContent=historyDone?"已到达该文件夹最早的邮件。":"已加载更早邮件。";
+    loadFolders();
+    if(!total){$("older").hidden=true;return}
+    // Re-page by date since older UIDs can sort above the previous last row.
+    let expected=seq;
+    do{
+      if(!await list(expected!==seq))return;
+      if(++expected!==generation)return;
+    }while(next&&$("rows").childElementCount<=count);
+    $("scroll").scrollTop=top;
+  }catch(e){if(seq===generation)$("notice").textContent=why(e)}
+  finally{if($("notice").textContent==="正在加载更早邮件…")$("notice").textContent="";busy=false;$("older").disabled=$("add").disabled=false;renderAccounts()}
+};
 $("more").onclick=()=>list(true);
 $("back").onclick=()=>{
   reading++;

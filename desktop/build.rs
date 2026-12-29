@@ -1,6 +1,8 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "inboxes",
+        "folders",
+        "older",
         "messages",
         "body",
         "refresh",

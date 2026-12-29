@@ -489,6 +489,7 @@ impl Core {
         let outcome = match change {
             Change::Download(bytes) => return Ok(Outcome::Bytes(bytes)),
             Change::Flags(_, flags) => Outcome::Flags(flags),
+            Change::Page { total, .. } => Outcome::Page(total),
             _ => Outcome::Done,
         };
         self.local(move |db| db.commit(&login, change, check))

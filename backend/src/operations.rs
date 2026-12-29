@@ -53,6 +53,7 @@ pub(super) enum PartRequest {
     Save(u32),
 }
 pub(super) enum Outcome {
+    Page(u32),
     Done,
     Flags(Flags),
     Bytes(Vec<u8>),
@@ -133,6 +134,22 @@ impl Backend {
             .run(account, build(loc), token.clone(), Some(gate))
             .await?;
         Ok((outcome, token))
+    }
+    pub async fn folder_summaries(&self, account: i64) -> Result<Vec<FolderSummary>> {
+        self.0.local(move |db| db.folder_summaries(account)).await
+    }
+    /// Use the oldest UID, not the last date-sorted row (INTERNALDATE may be backdated).
+    pub async fn older_page(&self, account: i64, folder: String, version: i64) -> Result<u32> {
+        let id = self.0.local(move |db| db.oldest(account, folder)).await?;
+        let (outcome, _) = self
+            .checked_operation(id, Some((account, version)), |loc| {
+                Request::Page(loc.folder.clone(), Some(loc))
+            })
+            .await?;
+        match outcome {
+            Outcome::Page(total) => Ok(total),
+            _ => Err(Error::Protocol),
+        }
     }
     /// Reconcile up to 50 UIDs preceding an existing message in its folder.
     pub async fn load_older(&self, id: i64) -> Result<()> {

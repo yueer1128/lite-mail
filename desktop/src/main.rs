@@ -93,11 +93,28 @@ struct Page {
     cached_bodies: u64,
 }
 #[tauri::command]
+async fn folders(app: State<'_, Desktop>, account: String) -> Reply<Vec<lite_mail::FolderSummary>> {
+    Ok(app.backend.folder_summaries(id(&account)?).await?)
+}
+#[tauri::command]
+async fn older(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    folder: String,
+) -> Reply<u32> {
+    Ok(app
+        .backend
+        .older_page(id(&account)?, folder, id(&version)?)
+        .await?)
+}
+#[tauri::command]
 async fn messages(
     app: State<'_, Desktop>,
     account: Option<String>,
     term: String,
     filter: Option<lite_mail::InboxFilter>,
+    folder: Option<String>,
     before: Option<String>,
 ) -> Reply<Page> {
     let account = account.as_deref().map(id).transpose()?;
@@ -116,7 +133,13 @@ async fn messages(
     };
     let page = app
         .backend
-        .search_filtered(account, "INBOX", &term, filter.unwrap_or_default(), cursor)
+        .search_filtered(
+            account,
+            folder.as_deref().unwrap_or("INBOX"),
+            &term,
+            filter.unwrap_or_default(),
+            cursor,
+        )
         .await?;
     let next = if let Some(c) = page.next {
         let token = app.backend.new_operation().await?;
@@ -172,8 +195,20 @@ async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply
     Ok(actions::Reading { text, files })
 }
 #[tauri::command]
-async fn refresh(app: State<'_, Desktop>, account: String) -> Reply<()> {
-    Ok(app.backend.refresh(id(&account)?, "INBOX").await?)
+async fn refresh(app: State<'_, Desktop>, account: String, folder: Option<String>) -> Reply<()> {
+    let account = id(&account)?;
+    let folder = folder.as_deref().unwrap_or("INBOX");
+    if folder != "INBOX"
+        && !app
+            .backend
+            .list_folders(account)
+            .await?
+            .iter()
+            .any(|name| name == folder)
+    {
+        return Err(Error::Stale.into());
+    }
+    Ok(app.backend.refresh(account, folder).await?)
 }
 #[tauri::command]
 async fn add_provider(
@@ -229,6 +264,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             inboxes,
+            folders,
+            older,
             messages,
             body,
             refresh,

@@ -463,6 +463,10 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 
 验证使用临时数据库与本地模拟账号。后端 25 项单元测试和 9 项回环测试、桌面 2 项单元测试、Clippy 与 WebView2 Release 回归通过。验证同时间戳跨页、跨筛选游标拒绝、统一星标查询、未读连续两页共 100 条无重复、搜索与筛选组合、账号刷新失败保留列表。本轮未连接真实邮箱。
 
+#### 阶段 5 第二轮 · 文件夹与历史邮件
+
+单账号可切换已发现的文件夹、查询本地缓存和未读数，未同步显示未知。服务端原名作为键，修改版 UTF-7 仅在显示时解码。远端刷新先检查本地目录，再由 IMAP LIST 核实可选文件夹。保留本地旧目录，不提供远端改名或删除。历史加载按账号版本和文件夹取最小 UID，复核 UIDVALIDITY，每次最多补 50 封信封。按日期重新分页，避免把最旧日期误作最小 UID。回环测试覆盖重连、过期版本、历史追加。桌面模拟覆盖中文目录、账号隔离、联网失败保留缓存。25 项后端单元、9 项回环、2 项桌面测试和 WebView2 回归通过。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

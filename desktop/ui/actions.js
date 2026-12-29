@@ -125,14 +125,15 @@ function showActions(m,el,reset=true){
               if(!$("rows").childElementCount)await list();
               else if(current===el)showEmpty("选择一封邮件","已更新筛选结果。");
             }else{
-            const updated=row(m);
-            el.replaceWith(updated);
-            if(current===el){current=updated;updated.setAttribute("aria-current","true");showActions(m,updated,false)}
+              const updated=row(m);
+              el.replaceWith(updated);
+              if(current===el){current=updated;updated.setAttribute("aria-current","true");showActions(m,updated,false)}
             }
           }
         }
         accounts=await invoke("inboxes");
         renderAccounts();
+        loadFolders();
       }catch(e){if(current===el)$("actionError").textContent=why(e)+" 请刷新核对后重试。"}
       finally{if(current===el)controls.forEach(k=>$(k).disabled=false)}
     };

@@ -155,6 +155,12 @@ impl Core {
                 {
                     let mut list = session.list(None, Some("*")).await?;
                     while let Some(name) = list.try_next().await? {
+                        if name
+                            .attributes()
+                            .contains(&async_imap::types::NameAttribute::NoSelect)
+                        {
+                            continue;
+                        }
                         let name = name.name();
                         if folders.len() >= 1024
                             || name.len() > 1024

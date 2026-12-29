@@ -34,6 +34,8 @@ def seed(folder):
             db.execute("INSERT INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (n,f'team{n}@example.test','local','127.0.0.1',1,'127.0.0.1',1,'direct',1,f'fixture{n}'))
             db.execute("INSERT INTO folders VALUES(?,'INBOX',1,1770000000)",(n,))
+        db.execute("INSERT INTO folders VALUES(1,'&XfJT0ZAB-',1,1770000000)")
+        db.execute("INSERT INTO messages VALUES(5001,1,'&XfJT0ZAB-',1,7,1770000000,'folder-only','test',1,0,100)")
         for i in range(1,5001):
             title=['本周项目进度与下周安排','周五下午的设计评审','行程确认 · 上海','十二月工作简报','下一版发布计划'][i%5]
             sender=['林一','顾欣','周明远','许晨','张帆'][i%5]
@@ -243,6 +245,15 @@ def run(folder,empty=False,recovery=False):
             (root/'.local/desktop.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
         js("document.querySelector('#accounts button').click()")
         wait("document.querySelector('#coverage').textContent.includes('1666')")
+        wait("$('folders').options.length===2")
+        assert js("$('folders').options[1].text.startsWith('已发送')")
+        js("$('folders').selectedIndex=1;$('folders').dispatchEvent(new Event('change'))")
+        wait("$('rows').childElementCount===1 && $('rows').firstChild.dataset.mid==='5001' && !$('older').hidden")
+        js("$('older').click()")
+        wait("!busy && $('notice').textContent.length>0")
+        assert js("$('rows').firstChild.dataset.mid==='5001'")
+        js("$('folders').selectedIndex=0;$('folders').dispatchEvent(new Event('change'))")
+        wait("$('rows').childElementCount===50")
         js("""$('search').value='正文 4998';
           $('search').dispatchEvent(new InputEvent('input',{bubbles:true}))""")
         wait("document.querySelectorAll('.row').length===1 && document.querySelector('.row').dataset.mid==='4998'")

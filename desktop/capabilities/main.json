@@ -6,6 +6,8 @@
   ],
   "permissions": [
     "allow-inboxes",
+    "allow-folders",
+    "allow-older",
     "allow-messages",
     "allow-body",
     "allow-refresh",

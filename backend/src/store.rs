@@ -239,6 +239,35 @@ impl Store {
         })
         .collect()
     }
+    pub fn folder_summaries(&self, account: i64) -> Result<Vec<FolderSummary>> {
+        let db = self.lock()?;
+        let mut q = db.prepare(
+            "SELECT f.name,f.refreshed,count(m.id),coalesce(sum(m.seen=0),0)
+            FROM folders f LEFT JOIN messages m ON m.account=f.account AND m.folder=f.name
+            WHERE f.account=? GROUP BY f.name ORDER BY f.name='INBOX' DESC,f.name",
+        )?;
+        Ok(q.query_map([account], |r| {
+            let refreshed: Option<i64> = r.get(1)?;
+            let unread: u64 = r.get(3)?;
+            Ok(FolderSummary {
+                name: r.get(0)?,
+                refreshed,
+                cached: r.get(2)?,
+                unread: refreshed.map(|_| unread),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn oldest(&self, account: i64, folder: String) -> Result<i64> {
+        self.lock()?
+            .query_row(
+                "SELECT id FROM messages WHERE account=? AND folder=? ORDER BY uid LIMIT 1",
+                params![account, folder],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Stale)
+    }
     pub fn folders(&self, id: i64) -> Result<Vec<String>> {
         let db = self.lock()?;
         let mut q = db.prepare("SELECT name FROM folders WHERE account=? ORDER BY name")?;

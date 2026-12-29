@@ -629,28 +629,41 @@ async fn older_and_reconnect() {
     })
     .await
     .unwrap();
-    let mid = app.list_messages(None, "INBOX", None).await.unwrap()[49].id;
+    let summary = app.folder_summaries(id).await.unwrap();
+    assert_eq!(summary[0].name, "INBOX");
+    assert_eq!(summary[0].cached, 50);
+    assert!(summary[0].unread.is_some());
+    assert_eq!(
+        app.older_page(id, "INBOX".into(), 2).await,
+        Err(Error::AccountChanged)
+    );
+    assert_eq!(
+        app.older_page(id, "missing".into(), 1).await,
+        Err(Error::Stale)
+    );
     let mut reply = String::new();
     for i in 1..=3 {
         reply.push_str(&format!("* {i} FETCH (UID {} FLAGS () INTERNALDATE \"01-Jan-2023 12:00:00 +0000\" RFC822.SIZE 85 ENVELOPE (NIL \"older\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n",i*3));
     }
-    s.exchange(
-        &[
-            ("LIST \"\" *", "* LIST () \"/\" \"INBOX\"\r\n"),
-            (
-                "EXAMINE \"INBOX\"",
-                "* 53 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n",
-            ),
-            ("UID FETCH 12 (UID)", "* 4 FETCH (UID 12)\r\n"),
-            (
-                "FETCH 1:3 (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE)",
-                &reply,
-            ),
-        ],
-        app.load_older(mid),
-    )
-    .await
-    .unwrap();
+    let remaining = s
+        .exchange(
+            &[
+                ("LIST \"\" *", "* LIST () \"/\" \"INBOX\"\r\n"),
+                (
+                    "EXAMINE \"INBOX\"",
+                    "* 53 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n",
+                ),
+                ("UID FETCH 12 (UID)", "* 4 FETCH (UID 12)\r\n"),
+                (
+                    "FETCH 1:3 (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE)",
+                    &reply,
+                ),
+            ],
+            app.older_page(id, "INBOX".into(), 1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(remaining, 3);
     let p = app
         .search_local(None, "INBOX", "older", None)
         .await
