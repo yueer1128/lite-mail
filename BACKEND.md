@@ -584,6 +584,10 @@ SQLite 版本 6 使用 FTS5 trigram 索引已缓存正文。首次升级扫描�
 
 阅读工具栏选择“会话”可在当前账号内按时间查看不同文件夹中已缓存的关联邮件，展开时仅读取本地纯文本。以 Message-ID、References 和新解析的 In-Reply-To 连通关系聚合，最多 500 封，不按主题猜测。缺少引用头或未缓存正文的邮件可能不完整。46 项库测试、9 项回环测试、3 项桌面测试和构建通过，覆盖引用循环、清缓存与跨账号隔离。
 
+### 阶段 20.2 · 安全排版支持表格与列表
+
+HTML 转换仅传递纯文本、预定义样式布尔值及表格位置。桌面按固定元素重建表格、新增有序列表、下划线和删除线。旧缓存兼容，复杂嵌套表格、跨行列和原始 CSS 不保真。未开放原始 HTML 或远程资源。47 项库测试、9 项回环测试、3 项桌面测试和构建通过。WebView2 临时库回归通过，在合成攻击文本的排版切换中未观察到额外网络、IPC 或文件写入。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

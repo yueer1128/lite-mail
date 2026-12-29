@@ -8,6 +8,12 @@ use std::cell::RefCell;
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    #[serde(default)]
+    pub cell: Option<(u32, u32, u32)>,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strike: bool,
     pub text: String,
     pub bold: bool,
     pub italic: bool,
@@ -27,9 +33,19 @@ struct Document {
     failed: bool,
     newline: bool,
     space: bool,
+    tables: Vec<(u32, u32, u32)>,
+    table_count: u32,
+    lists: Vec<Option<u32>>,
 }
 impl Document {
     fn text(&mut self, value: &str) {
+        let cell = self
+            .tables
+            .last()
+            .copied()
+            .filter(|(_, r, c)| *r > 0 && *c > 0);
+        let underline = self.stack.last().is_some_and(|s| s.1 & 32 != 0);
+        let strike = self.stack.last().is_some_and(|s| s.1 & 64 != 0);
         let style = self.stack.last().map_or(0, |s| s.1);
         let mut text = String::new();
         for c in value.chars() {
@@ -62,12 +78,18 @@ impl Document {
             style & 16 != 0,
         );
         if let Some(last) = self.runs.last_mut()
+            && last.cell == cell
+            && last.underline == underline
+            && last.strike == strike
             && (last.bold, last.italic, last.heading, last.quote, last.code)
                 == (bold, italic, heading, quote, code)
         {
             last.text.push_str(&text);
         } else if self.runs.len() < RUNS {
             self.runs.push(Run {
+                cell,
+                underline,
+                strike,
                 text,
                 bold,
                 italic,
@@ -132,14 +154,55 @@ impl Document {
         ) {
             self.newline = true;
         }
-        if start && name == "li" {
-            self.text("• ");
+        match (name, start) {
+            ("table" | "ol" | "ul", true) if self.tables.len() + self.lists.len() >= 48 => {
+                self.failed = true;
+                return;
+            }
+            ("table", true) => {
+                self.table_count += 1;
+                self.tables.push((self.table_count, 0, 0));
+            }
+            ("table", false) => {
+                self.tables.pop();
+                self.newline = true;
+            }
+            ("tr", true) => {
+                if let Some(t) = self.tables.last_mut() {
+                    t.1 += 1;
+                    t.2 = 0;
+                }
+            }
+            ("td" | "th", true) => {
+                if let Some(t) = self.tables.last_mut() {
+                    t.2 += 1;
+                    self.space = false;
+                    self.newline = false;
+                }
+            }
+            ("ol" | "ul", true) => self.lists.push((name == "ol").then_some(0)),
+            ("ol" | "ul", false) => {
+                self.lists.pop();
+                self.newline = true;
+            }
+            ("li", true) => {
+                let bullet = if let Some(Some(n)) = self.lists.last_mut() {
+                    *n += 1;
+                    format!("{n}. ")
+                } else {
+                    "• ".to_owned()
+                };
+                self.text(&bullet);
+            }
+            _ => {}
         }
         if !start && matches!(name, "td" | "th") {
             self.space = true;
         }
         let flag = match name {
-            "b" | "strong" => 1,
+            "b" | "strong" | "th" => 1,
+            "u" | "ins" => 32,
+            "s" | "del" | "strike" => 64,
             "i" | "em" => 2,
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => 4,
             "blockquote" => 8,
@@ -216,6 +279,21 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_and_list_projection_exposes_no_attributes() {
+        let runs = project(
+            r#"<table background="http://bad"><tr><th>A</th><td><u>B</u></td></tr><tr><td><del>C</del></td></tr></table><ol><li>X</li><li>Y</li></ol>"#,
+        );
+        assert_eq!(runs[0].cell, Some((1, 1, 1)));
+        assert!(runs[0].bold);
+        assert_eq!(runs[1].cell, Some((1, 1, 2)));
+        assert!(runs[1].underline);
+        assert!(runs[2].strike);
+        assert_eq!(runs[2].cell, Some((1, 2, 1)));
+        assert_eq!(runs[3].text, "\n1. X\n2. Y");
+        assert!(!serde_json::to_string(&runs).unwrap().contains("http"));
+    }
 
     #[test]
     fn nested_exclusions_preserve_only_surrounding_text() {

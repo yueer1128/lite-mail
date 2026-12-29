@@ -150,6 +150,11 @@ dialog{max-height:94vh;overflow:auto}
 
 #text .mail-heading{font-size:1.28em;font-weight:650;line-height:1.9}
 #text .mail-bold{font-weight:700}
+#text .mail-underline{text-decoration:underline}
+#text .mail-strike{text-decoration:line-through}
+#text .mail-underline.mail-strike{text-decoration:underline line-through}
+#text table{border-collapse:collapse;max-width:100%;margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#text td{border:1px solid var(--line);padding:6px 10px;vertical-align:top}
 #text .mail-italic{font-style:italic}
 #text .mail-quote{color:var(--muted);border-inline-start:3px solid var(--line);padding-inline-start:.65em}
 #text .mail-code{font-family:Consolas,monospace;background:var(--hover)}

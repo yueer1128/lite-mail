@@ -275,13 +275,23 @@ async function openBody(m,el,download=false,explicit=true){
           if(active){
             // Fixed element and classes only. Mail never supplies HTML, URLs or attributes.
             const doc=document.createDocumentFragment();
+            let table,tr,td,tableId,rowId,cellId;
             for(const run of data.format){
               const span=document.createElement("span");
               span.textContent=run.text;
-              for(const style of ["bold","italic","heading","quote","code"]){
+              for(const style of ["bold","italic","heading","quote","code","underline","strike"]){
                 if(run[style]===true)span.classList.add("mail-"+style);
               }
-              doc.append(span);
+              if(run.cell){
+                const [t,r,c]=run.cell;
+                if(!table||tableId!==t){
+                  table=document.createElement("table");
+                  doc.append(table);tableId=t;rowId=null;
+                }
+                if(rowId!==r){tr=table.insertRow();rowId=r;cellId=null}
+                if(cellId!==c){td=tr.insertCell();cellId=c}
+                td.append(span);
+              }else{table=null;doc.append(span)}
             }
             $("text").replaceChildren(doc);
           }else $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
