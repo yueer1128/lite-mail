@@ -42,7 +42,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=8 => {}
+            1..=9 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -80,7 +80,17 @@ impl Store {
             )?;
         }
         if version < 8 {
+            // Version 8 adds per-account signatures.
             tx.execute_batch("CREATE TABLE IF NOT EXISTS signatures(account INTEGER PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,body TEXT NOT NULL); PRAGMA user_version=8;")?;
+        }
+        if version < 9 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS rules(
+                account INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+                label TEXT NOT NULL, sender TEXT NOT NULL, subject TEXT NOT NULL,
+                PRIMARY KEY(account,label));
+                PRAGMA user_version=9;",
+            )?;
         }
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
@@ -193,6 +203,52 @@ impl Store {
             return Err(Error::AccountChanged);
         }
         Ok(c)
+    }
+    pub fn rules(&self, account: i64, version: i64, edit: Option<RuleEdit>) -> Result<Vec<Rule>> {
+        let db = self.lock()?;
+        if Self::config(&db, account)?.1 != version {
+            return Err(Error::AccountChanged);
+        }
+        match edit {
+            Some(RuleEdit::Save(r)) => {
+                if r.label.trim().is_empty()
+                    || r.label.trim() != r.label
+                    || r.label.len() > 80
+                    || (r.sender.trim().is_empty() && r.subject.trim().is_empty())
+                    || [&r.label, &r.sender, &r.subject]
+                        .iter()
+                        .any(|v| v.len() > 256 || v.contains(char::is_control))
+                {
+                    return Err(Error::Invalid);
+                }
+                let count: i64 = db.query_row(
+                    "SELECT count(*) FROM rules WHERE account=? AND label<>?",
+                    params![account, r.label],
+                    |r| r.get(0),
+                )?;
+                if count >= 50 {
+                    return Err(Error::Limit);
+                }
+                db.execute("INSERT INTO rules VALUES(?,?,?,?) ON CONFLICT(account,label) DO UPDATE SET sender=excluded.sender,subject=excluded.subject",params![account,r.label,r.sender.trim(),r.subject.trim()])?;
+            }
+            Some(RuleEdit::Remove(label)) => {
+                db.execute(
+                    "DELETE FROM rules WHERE account=? AND label=?",
+                    params![account, label],
+                )?;
+            }
+            None => {}
+        }
+        Ok(db
+            .prepare("SELECT label,sender,subject FROM rules WHERE account=? ORDER BY rowid")?
+            .query_map([account], |r| {
+                Ok(Rule {
+                    label: r.get(0)?,
+                    sender: r.get(1)?,
+                    subject: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
     pub fn signature(&self, account: i64, version: i64, update: Option<String>) -> Result<String> {
         let db = self.lock()?;
@@ -455,7 +511,12 @@ impl Store {
         let body_only = term
             .strip_prefix("body:")
             .or_else(|| term.strip_prefix("正文："));
-        let term = body_only.unwrap_or(term).trim();
+        let category = term.strip_prefix("分类：").map(str::trim);
+        let term = if category.is_some() {
+            ""
+        } else {
+            body_only.unwrap_or(term).trim()
+        };
         let pattern = format!(
             "%{}%",
             term.replace('!', "!!")
@@ -475,9 +536,13 @@ impl Store {
             "?10 IS NOT NULL AND b.plain LIKE ?5 ESCAPE '!'"
         };
         let mut q=db.prepare_cached(&format!(
-            "SELECT id,account,stamp,subject,sender,seen,starred,size,b.message IS NOT NULL
+            "SELECT id,account,stamp,subject,sender,seen,starred,size,b.message IS NOT NULL,
+             (SELECT label FROM rules r WHERE r.account=m.account
+              AND instr(lower(m.sender),lower(r.sender))>0 AND instr(lower(m.subject),lower(r.subject))>0
+              ORDER BY r.rowid LIMIT 1) AS category
              FROM messages m LEFT JOIN bodies b ON b.message=m.id
              WHERE {scope} AND folder=?2 AND (stamp,id)<(?3,?4)
+             AND (?11 IS NULL OR category=?11)
              AND (NOT ?7 OR seen=0) AND (NOT ?8 OR starred=1)
              AND ((NOT ?9 AND (?5='%%' OR subject LIKE ?5 ESCAPE '!' OR sender LIKE ?5 ESCAPE '!')) OR ({body_match}))
              ORDER BY stamp DESC,id DESC LIMIT ?6"))?;
@@ -493,10 +558,12 @@ impl Store {
                 filter == InboxFilter::Unread,
                 filter == InboxFilter::Starred,
                 body_only.is_some(),
-                phrase
+                phrase,
+                category
             ],
             |r| {
                 Ok(Message {
+                    category: r.get(9)?,
                     id: r.get(0)?,
                     account: r.get(1)?,
                     timestamp: r.get(2)?,

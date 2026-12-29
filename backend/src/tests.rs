@@ -1897,8 +1897,52 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
+}
+
+#[test]
+fn local_rules_are_ordered_scoped_and_reversible() {
+    let f = Temp::new();
+    let db = f.db();
+    let a = save(&db, config(1));
+    let b = save(&db, config(2));
+    for id in [a, b] {
+        db.commit(&db.login(id).unwrap(), page(7, 3), token())
+            .unwrap();
+    }
+    let add = |label: &str, subject: &str| {
+        db.rules(
+            a,
+            1,
+            Some(RuleEdit::Save(Rule {
+                label: label.into(),
+                sender: "EXAMPLE".into(),
+                subject: subject.into(),
+            })),
+        )
+        .unwrap()
+    };
+    add("工作", "邮件 1");
+    add("一般", "");
+    let count = |name: &str| {
+        db.search(
+            None,
+            "INBOX".into(),
+            format!("分类：{name}"),
+            InboxFilter::All,
+            None,
+        )
+        .unwrap()
+        .messages
+        .len()
+    };
+    assert_eq!(count("工作"), 1);
+    assert_eq!(count("一般"), 2);
+    db.rules(a, 1, Some(RuleEdit::Remove("工作".into())))
+        .unwrap();
+    assert_eq!(count("一般"), 3);
+    assert!(db.rules(b, 1, None).unwrap().is_empty());
 }
 
 #[test]

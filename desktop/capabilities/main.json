@@ -11,6 +11,7 @@
     "allow-cached-snippets",
     "allow-folders",
     "allow-edit-folder",
+    "allow-rules",
     "allow-older",
     "allow-messages",
     "allow-body",

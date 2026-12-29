@@ -82,6 +82,18 @@ pub async fn probe(
 }
 
 #[tauri::command]
+pub async fn rules(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    edit: Option<lite_mail::RuleEdit>,
+) -> Reply<Vec<lite_mail::Rule>> {
+    Ok(app
+        .backend
+        .rules(id(&account)?, id(&version)?, edit)
+        .await?)
+}
+#[tauri::command]
 pub async fn edit_folder(
     app: State<'_, Desktop>,
     account: String,

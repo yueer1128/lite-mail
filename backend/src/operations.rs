@@ -85,7 +85,28 @@ impl State {
         self.gates.entry(id).or_default().clone()
     }
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Rule {
+    pub label: String,
+    pub sender: String,
+    pub subject: String,
+}
+#[derive(serde::Deserialize)]
+pub enum RuleEdit {
+    Save(Rule),
+    Remove(String),
+}
 impl Backend {
+    pub async fn rules(
+        &self,
+        account: i64,
+        version: i64,
+        edit: Option<RuleEdit>,
+    ) -> Result<Vec<Rule>> {
+        self.0
+            .local(move |db| db.rules(account, version, edit))
+            .await
+    }
     pub async fn conversation(&self, account: i64, message: i64) -> Result<Vec<ConversationItem>> {
         self.0
             .local(move |db| db.conversation(account, message))

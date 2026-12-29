@@ -588,6 +588,10 @@ SQLite 版本 6 使用 FTS5 trigram 索引已缓存正文。首次升级扫描�
 
 HTML 转换仅传递纯文本、预定义样式布尔值及表格位置。桌面按固定元素重建表格、新增有序列表、下划线和删除线。旧缓存兼容，复杂嵌套表格、跨行列和原始 CSS 不保真。未开放原始 HTML 或远程资源。47 项库测试、9 项回环测试、3 项桌面测试和构建通过。WebView2 临时库回归通过，在合成攻击文本的排版切换中未观察到额外网络、IPC 或文件写入。
 
+### 阶段 21 · 本地自动分类
+
+在单账号的“分类”中按发件人、主题包含的字面片段设置规则，二者同时填写时需同时满足。每个账号最多 50 条，按创建顺序采用首个匹配项。列表自动显示分类，可从规则窗口查看，或输入“分类：名称”筛选。新旧邮件都按当前规则动态计算，不写入服务器。数据库版本 9。48 项库测试、9 项回环测试、3 项桌面测试及构建通过，覆盖规则顺序、删除后重新分类和账号隔离。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

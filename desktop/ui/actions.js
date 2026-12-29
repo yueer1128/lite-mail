@@ -117,6 +117,49 @@ $("clearBodies").onclick=async()=>{
 };
 
 const messageControls=["seen","starred","move","archive","trash"];
+$("rules").onclick=async()=>{
+  if(!account||selecting||busy)return;
+  const target=versioned(account),dlg=$("ruleDialog"),select=$("ruleList");
+  let rules=[];
+  const update=async(edit=null,selected="")=>{
+    const data=await invoke("rules",{...target,edit});
+    if(target.account!==account)return;
+    rules=data;
+    select.replaceChildren(new Option("新建分类",""),...rules.map(r=>new Option(r.label,r.label)));
+    select.value=selected;
+    select.onchange();
+  };
+  select.onchange=()=>{
+    const rule=rules.find(r=>r.label===select.value);
+    $("ruleLabel").value=select.value;
+    $("ruleLabel").readOnly=!!rule;
+    $("ruleSubject").value=rule?.subject||"";
+    $("ruleSender").value=rule?.sender||"";
+    $("ruleRemove").disabled=$("ruleView").disabled=!rule;
+    $("ruleStatus").textContent="至少填写一个条件。填写两项时需同时满足。";
+  };
+  const change=async(remove)=>{
+    const label=$("ruleLabel").value.trim();
+    if(!remove&&!select.value&&rules.some(r=>r.label===label)){
+      $("ruleStatus").textContent="分类已存在，请从上方选择后修改。";return;
+    }
+    try{
+      await update(remove?{Remove:label}:{Save:{label,sender:$("ruleSender").value.trim(),subject:$("ruleSubject").value.trim()}},remove?"":label);
+      $("ruleStatus").textContent=remove?"已删除":"已保存";
+      if(account===target.account)await list();
+    }catch(e){$("ruleStatus").textContent=why(e)}
+  };
+  $("ruleClose").onclick=()=>dlg.close();
+  $("ruleSave").onclick=()=>change(false);
+  $("ruleRemove").onclick=()=>change(true);
+  $("ruleView").onclick=()=>{dlg.close();$("search").value="分类："+select.value;list()};
+  try{
+    await update();
+    if(target.account!==account)return;
+    $("ruleOwner").textContent=address(account);
+    dlg.showModal();
+  }catch(e){$("notice").textContent=why(e)}
+};
 $("manageFolders").onclick=async()=>{
   if(!account||busy||selecting)return;
   const target=versioned(account),source=folder;

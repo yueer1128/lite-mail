@@ -106,6 +106,7 @@ impl Error {
 }
 #[derive(Debug, Clone)]
 pub struct Message {
+    pub category: Option<String>,
     pub id: i64,
     pub account: i64,
     pub timestamp: i64,

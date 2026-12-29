@@ -20,7 +20,7 @@
 </aside>
 <section>
 <header><button id="expand" aria-label="展开侧栏" title="展开侧栏">☰</button><h1 id="scope">所有收件箱</h1><button id="refresh" disabled>↻ 刷新</button></header>
-<div id="folderBar" hidden><select id="folders" aria-label="邮箱文件夹" hidden></select><button id="manageFolders" title="管理文件夹" aria-label="管理文件夹">管理</button></div>
+<div id="folderBar" hidden><select id="folders" aria-label="邮箱文件夹" hidden></select><button id="manageFolders" title="管理文件夹" aria-label="管理文件夹">管理</button><button id="rules">分类</button></div>
 <input type="search" id="search" placeholder="搜索邮件 · 正文：关键词" title="搜索发件人、主题和缓存正文。输入 正文：关键词 仅搜索正文" aria-label="搜索本地邮件" maxlength="256">
 <div id="filters" role="group" aria-label="筛选本地邮件" hidden>
 <button data-filter="all" aria-pressed="true">全部</button>
@@ -110,6 +110,13 @@
 <dialog id="library"><h2>草稿与发送记录</h2><p id="libraryScope"></p><div id="entries"></div><div class="actions"><button id="dismissLibrary">关闭</button></div></dialog>
 <dialog id="identity"><h2>选择发件邮箱</h2><div id="senders"></div><div class="actions"><button id="dismissIdentity">取消</button></div></dialog>
 <dialog id="threadBox"><h2>本地会话</h2><p id="threadInfo"></p><div id="threadItems"></div><div class="actions"><button id="threadClose">关闭</button></div></dialog>
+<dialog id="ruleDialog"><h2>自动分类</h2><p id="ruleOwner"></p>
+<p>按创建顺序采用首条匹配的规则。只在本机分类，不移动邮件。</p>
+<label>已有规则<select id="ruleList"></select></label>
+<label>分类名称<input id="ruleLabel" maxlength="26"></label>
+<label>发件人包含<input id="ruleSender" maxlength="80"></label>
+<label>主题包含<input id="ruleSubject" maxlength="80"></label>
+<p id="ruleStatus" role="status"></p><div class="actions"><button id="ruleClose">关闭</button><button id="ruleRemove">删除</button><button id="ruleView">查看邮件</button><button class="primary" id="ruleSave">保存</button></div></dialog>
 <dialog id="folderDialog" aria-labelledby="folderTitle"><form method="dialog">
 <h2 id="folderTitle">管理文件夹</h2><p id="folderScope"></p>
 <label>操作<select id="folderAction"><option value="create">新建文件夹</option><option value="rename">重命名当前文件夹</option><option value="delete_empty">删除当前空文件夹</option></select></label>

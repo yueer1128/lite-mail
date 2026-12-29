@@ -77,6 +77,7 @@ async fn inboxes(app: State<'_, Desktop>) -> Reply<Vec<Inbox>> {
 }
 #[derive(Serialize)]
 struct Envelope {
+    category: Option<String>,
     id: String,
     account_id: String,
     timestamp_s: i64,
@@ -194,6 +195,7 @@ async fn messages(
             .messages
             .into_iter()
             .map(|m| Envelope {
+                category: m.category,
                 id: m.id.to_string(),
                 account_id: m.account.to_string(),
                 timestamp_s: m.timestamp,
@@ -323,6 +325,7 @@ fn main() {
             cached_snippets,
             folders,
             actions::edit_folder,
+            actions::rules,
             older,
             messages,
             body,

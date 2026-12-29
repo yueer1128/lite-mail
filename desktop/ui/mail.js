@@ -164,7 +164,7 @@ function row(m){
   el.dataset.mid=m.id;
   const color=Array.from(sender).reduce((a,c)=>(a*31+c.codePointAt(0))%5,0);
   el.append(node("span","avatar c"+color,Array.from(sender)[0].toUpperCase()),
-    node("span","sender crop",sender),node("span","date",fmt(m.timestamp_s)),
+    node("span","sender crop",(m.category?"【"+m.category+"】":"")+sender),node("span","date",fmt(m.timestamp_s)),
     node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
     node("span","info crop",""));
   el.querySelector(".sender").title=sender;

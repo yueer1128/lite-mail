@@ -6,6 +6,7 @@ fn main() {
         "cached_snippets",
         "folders",
         "edit_folder",
+        "rules",
         "older",
         "messages",
         "body",
