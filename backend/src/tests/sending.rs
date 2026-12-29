@@ -79,7 +79,7 @@ async fn receive_reply_and_partial_acceptance() {
             .unwrap();
         let mid = app.list_messages(Some(a), "INBOX", None).await.unwrap()[0].id;
         assert!(matches!(app.reply(b, mid).await, Err(Error::Stale)));
-        let raw = "From: author@example.test\r\nReply-To: reply@example.test\r\nBcc: hidden@example.test\r\nMessage-ID: <parent@example.test>\r\nReferences: <old@example.test>\r\nContent-Type: text/plain\r\n\r\noriginal";
+        let raw = "From: author@example.test\r\nReply-To: reply@example.test\r\nTo: A1@example.test, team@example.test\r\nCc: TEAM@example.test, other@example.test, reply@example.test\r\nBcc: hidden@example.test\r\nMessage-ID: <parent@example.test>\r\nReferences: <old@example.test>\r\nContent-Type: text/plain\r\n\r\noriginal";
         let (header, text) = raw.split_once("\r\n\r\n").unwrap();
         let meta = plain_meta(&format!("{header}\r\n\r\n"), text);
         let reply = section_reply(159, "1", text);
@@ -95,6 +95,11 @@ async fn receive_reply_and_partial_acceptance() {
             .await
             .unwrap();
         assert_eq!(d.to, ["reply@example.test"]);
+        let all = app.reply_all(a, mid).await.unwrap();
+        assert_eq!(all.to, ["reply@example.test", "team@example.test"]);
+        assert_eq!(all.cc, ["other@example.test"]);
+        assert!(all.bcc.is_empty());
+        assert!(matches!(app.reply_all(b, mid).await, Err(Error::Stale)));
         assert!(d.text.contains("> original"));
         let fw = app.forward(a, mid).await.unwrap();
         assert!(

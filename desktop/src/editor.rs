@@ -117,6 +117,7 @@ pub async fn compose(handle: AppHandle, app: State<'_, Desktop>, start: Start) -
     let draft = match start.kind.as_str() {
         "new" => Draft::new(),
         "reply" => app.backend.reply(account, item()?).await?,
+        "replyAll" => app.backend.reply_all(account, item()?).await?,
         "forward" => app.backend.forward(account, item()?).await?,
         "draft" => {
             let k = DraftKey {

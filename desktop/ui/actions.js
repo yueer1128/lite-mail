@@ -224,13 +224,13 @@ function queueSeen(m,el,seq,version){
 function showActions(m,el,reset=true){
   if(reset){
     $("files").replaceChildren();
-    $("reply").disabled=$("forward").disabled=true;
+    $("reply").disabled=$("replyAll").disabled=$("forward").disabled=true;
   }
   $("actionError").textContent="";
   $("tools").hidden=false;
   $("seen").textContent=m.seen?"标为未读":"标为已读";
   $("starred").textContent=m.starred?"取消星标":"加星";
-  for(const kind of ["reply","forward"])$(kind).onclick=()=>launch(m.account_id,kind,m.id);
+  for(const kind of ["reply","replyAll","forward"])$(kind).onclick=()=>launch(m.account_id,kind,m.id);
   const controls=messageControls;
   for(const action of controls){
     $(action).disabled=pendingSeen.has(m.id);
@@ -276,7 +276,7 @@ function showActions(m,el,reset=true){
   }
 }
 function showFiles(m,files){
-  $("reply").disabled=$("forward").disabled=false;
+  $("reply").disabled=$("replyAll").disabled=$("forward").disabled=false;
   for(const file of files){
     const button=node("button","",file.name+" · "+file.size+" 字节　另存为");
     button.onclick=async()=>{

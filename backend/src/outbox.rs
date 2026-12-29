@@ -14,6 +14,8 @@ pub struct DraftKey {
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(crate) struct ThreadHeaders {
+    #[serde(default)]
+    pub recipients: Option<(Vec<String>, Vec<String>)>,
     pub reply_to: Option<String>,
     parent: Option<String>,
     references: Vec<String>,
@@ -45,7 +47,20 @@ impl ThreadHeaders {
             .map(ToString::to_string)
             .collect();
         references.reverse();
+        let visible = |header: Option<&mail_parser::Address<'_>>| {
+            header
+                .into_iter()
+                .flat_map(|h| h.iter())
+                .filter_map(|a| a.address())
+                .filter(|s| valid(s))
+                .take(101)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let mut to = visible(msg.reply_to().or_else(|| msg.from()));
+        to.extend(visible(msg.to()));
         Self {
+            recipients: Some((to, visible(msg.cc()))),
             reply_to,
             parent,
             references,
@@ -302,21 +317,27 @@ impl Backend {
             .local(move |db| db.remove_confirmed(account, &confirmed))
             .await
     }
-    async fn compose_from(&self, account: i64, message: i64, reply: bool) -> Result<Draft> {
+    async fn compose_from(&self, account: i64, message: i64, mode: ComposeMode) -> Result<Draft> {
         let owner = self.0.local(move |db| db.location(message)).await?.account;
         if owner != account {
             return Err(Error::Stale);
         }
         self.get_message(message).await?;
         self.0
-            .local(move |db| db.compose(account, message, reply))
+            .local(move |db| db.compose(account, message, mode))
             .await
     }
     pub async fn reply(&self, account: i64, message: i64) -> Result<Draft> {
-        self.compose_from(account, message, true).await
+        self.compose_from(account, message, ComposeMode::Reply)
+            .await
+    }
+    pub async fn reply_all(&self, account: i64, message: i64) -> Result<Draft> {
+        self.compose_from(account, message, ComposeMode::ReplyAll)
+            .await
     }
     pub async fn forward(&self, account: i64, message: i64) -> Result<Draft> {
-        self.compose_from(account, message, false).await
+        self.compose_from(account, message, ComposeMode::Forward)
+            .await
     }
     pub async fn new_operation(&self) -> Result<String> {
         self.0.local(Store::random_id).await

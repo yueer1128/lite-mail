@@ -568,6 +568,10 @@ SQLite 版本 4 按账号、文件夹和 UIDVALIDITY 保存同步范围，与信
 
 SQLite 版本 6 使用 FTS5 trigram 索引已缓存正文。首次升级扫描旧正文，可能增加启动时间和磁盘用量，旧程序不支持版本 6。输入“正文：项目进度”或 body:keyword 仅查正文。默认同时查主题和发件人，三个字符起使用正文索引，短词保留子串匹配。搜索不联网。索引随正文替换、删除及账号清理更新。43 项库测试、9 项回环测试、3 项桌面测试和构建通过，覆盖旧库回填、中文短词、标点及跨账号隔离。
 
+### 阶段 19.1 · 全部回复
+
+从邮件头读取 Reply-To（缺省时使用 From）、To 和 Cc，排除当前发件账号并忽略大小写去重。密送地址不参与，引用关系保留，发送前可编辑。旧缓存缺少收件人信息时返回未缓存错误，不猜测名单。通过 43 项库测试、9 项回环测试、3 项桌面测试和构建。收信到回复测试覆盖跨账号、抄送去重和密送排除。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

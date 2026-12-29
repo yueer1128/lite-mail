@@ -151,18 +151,18 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    pub fn compose(&self, account: i64, id: i64, reply: bool) -> Result<Draft> {
+    pub fn compose(&self, account: i64, id: i64, mode: ComposeMode) -> Result<Draft> {
         let db = self.lock()?;
         let (subject,sender,text,headers):(String,String,String,Option<String>)=db.query_row(
             "SELECT m.subject,m.sender,b.plain,t.headers FROM messages m JOIN bodies b ON b.message=m.id
              LEFT JOIN threading t ON t.message=m.id WHERE m.id=? AND m.account=?",params![id,account],
             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Stale)?;
-        let thread: ThreadHeaders = headers.map(decode_json).transpose()?.unwrap_or_default();
+        let mut thread: ThreadHeaders = headers.map(decode_json).transpose()?.unwrap_or_default();
         let mut draft = Draft {
             owner: Some(account),
             ..Draft::default()
         };
-        if reply {
+        if !matches!(mode, ComposeMode::Forward) {
             let address = thread
                 .reply_to
                 .clone()
@@ -173,7 +173,30 @@ impl Store {
                         .map(|m| m.email.to_string())
                 })
                 .ok_or(Error::Invalid)?;
-            draft.to.push(address);
+            let recipients = thread.recipients.take();
+            if matches!(mode, ComposeMode::ReplyAll) {
+                let (to, cc) = recipients.ok_or(Error::NotCached)?;
+                let me = Self::config(&db, account)?.0.address;
+                let mut seen = std::collections::HashSet::from([me.to_ascii_lowercase()]);
+                for email in std::iter::once(address).chain(to) {
+                    if seen.insert(email.to_ascii_lowercase()) {
+                        draft.to.push(email);
+                    }
+                }
+                for email in cc {
+                    if seen.insert(email.to_ascii_lowercase()) {
+                        draft.cc.push(email);
+                    }
+                }
+                if draft.to.is_empty() && !draft.cc.is_empty() {
+                    draft.to.push(draft.cc.remove(0));
+                }
+                if draft.to.is_empty() {
+                    return Err(Error::Invalid);
+                }
+            } else {
+                draft.to.push(address);
+            }
             draft.subject = if subject.to_ascii_lowercase().starts_with("re:") {
                 subject
             } else {

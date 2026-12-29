@@ -489,6 +489,11 @@ enum Request {
     Body(i64, Location, Option<PartRequest>),
     Edit(i64, Location, Edit),
 }
+enum ComposeMode {
+    Reply,
+    ReplyAll,
+    Forward,
+}
 impl Core {
     async fn run(
         &self,
