@@ -272,18 +272,27 @@ impl Core {
                 })
             }
             Request::Edit(id, loc, edit) => {
+                use super::operations::MoveTarget;
                 use async_imap::types::NameAttribute;
-                let mut trash = None;
-                if matches!(edit, Edit::Trash) {
+                let mut destination = None;
+                if let Edit::Move(target) = edit {
+                    let role = match target {
+                        MoveTarget::Trash => NameAttribute::Trash,
+                        MoveTarget::Archive => NameAttribute::Archive,
+                    };
                     if !session.capabilities().await?.has_str("MOVE") {
                         return Err(Error::Unsupported);
                     }
                     let mut list = session.list(None, Some("*")).await?;
                     while let Some(entry) = list.try_next().await? {
-                        if entry.attributes().contains(&NameAttribute::Trash) {
+                        let attrs = entry.attributes();
+                        if attrs.contains(&role) {
                             let name = entry.name();
-                            if trash.is_some()
-                                || entry.attributes().contains(&NameAttribute::NoSelect)
+                            if destination.is_some()
+                                || attrs.contains(&NameAttribute::NoSelect)
+                                || (matches!(target, MoveTarget::Archive)
+                                    && (attrs.contains(&NameAttribute::Trash)
+                                        || attrs.contains(&NameAttribute::Junk)))
                                 || name.is_empty()
                                 || name.len() > 1024
                                 || name.contains(char::is_control)
@@ -292,10 +301,10 @@ impl Core {
                             {
                                 return Err(Error::Unsupported);
                             }
-                            trash = Some(name.to_owned());
+                            destination = Some(name.to_owned());
                         }
                     }
-                    if trash.is_none() {
+                    if destination.is_none() {
                         return Err(Error::Unsupported);
                     }
                 }
@@ -304,7 +313,7 @@ impl Core {
                     return Err(Error::Stale);
                 }
                 let uid = loc.uid.to_string();
-                if let Some(name) = trash {
+                if let Some(name) = destination {
                     if !session
                         .uid_search(format!("UID {uid}"))
                         .await?
@@ -327,7 +336,7 @@ impl Core {
                     Edit::Batch(MessageFlag::Starred, v, _) => (*v, r"\Flagged"),
                     Edit::Seen(v) => (*v, r"\Seen"),
                     Edit::Starred(v) => (*v, r"\Flagged"),
-                    Edit::Trash => return Err(Error::Unsupported),
+                    Edit::Move(_) => return Err(Error::Unsupported),
                 };
                 let sign = if add { '+' } else { '-' };
                 let uid = if let Edit::Batch(_, _, rows) = edit {

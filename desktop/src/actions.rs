@@ -105,8 +105,14 @@ pub async fn change_message(
     value: bool,
 ) -> Reply<Option<(bool, bool)>> {
     let mid = id(&message)?;
-    let expected = Some((id(&account)?, id(&version)?));
+    let account = id(&account)?;
+    let version = id(&version)?;
+    let expected = Some((account, version));
     let flag = match action.as_str() {
+        "archive" if value => {
+            app.backend.archive_checked(mid, account, version).await?;
+            return Ok(None);
+        }
         "trash" if value => {
             app.backend.move_to_trash_checked(mid, expected).await?;
             return Ok(None);

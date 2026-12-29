@@ -612,6 +612,66 @@ async fn batch_scoped_partial_confirmation() {
     assert!(rows.iter().all(|m| !m.starred && m.seen == (m.id == 1)));
 }
 #[tokio::test]
+async fn archive_requires_unique_role_and_confirmed_move() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let archive = || app.archive_checked(1, 1, 1);
+    assert_eq!(
+        app.archive_checked(1, 1, 2).await,
+        Err(Error::AccountChanged)
+    );
+    let caps = ("CAPABILITY", "* CAPABILITY IMAP4rev1 MOVE\r\n");
+    let list = "LIST \"\" *";
+    for reply in [
+        "* LIST () \"/\" \"Archive\"\r\n",
+        "* LIST (\\Archive) \"/\" \"A\"\r\n* LIST (\\Archive) \"/\" \"B\"\r\n",
+        "* LIST (\\Archive \\Noselect) \"/\" \"A\"\r\n",
+        "* LIST (\\Archive \\Trash) \"/\" \"A\"\r\n",
+        "* LIST (\\Archive) \"/\" \"INBOX\"\r\n",
+    ] {
+        assert_eq!(
+            s.exchange(&[caps, (list, reply)], archive()).await,
+            Err(Error::Unsupported)
+        );
+    }
+    let target = (
+        list,
+        "* LIST (\\Trash) \"/\" \"Bin\"\r\n* LIST (\\Archive) \"/\" \"Saved Mail\"\r\n",
+    );
+    let select = ("SELECT \"INBOX\"", SELECT);
+    let present = ("UID SEARCH UID 3", "* SEARCH 3\r\n");
+    let moved = ("UID MOVE 3 \"Saved Mail\"", "* 1 EXPUNGE\r\n");
+    assert_eq!(
+        s.exchange(&[caps, target, select, present, moved, present], archive())
+            .await,
+        Err(Error::Protocol)
+    );
+    assert_eq!(
+        app.list_messages(None, "INBOX", None).await.unwrap().len(),
+        1
+    );
+    s.exchange(
+        &[
+            caps,
+            target,
+            select,
+            present,
+            moved,
+            ("UID SEARCH UID 3", "* SEARCH\r\n"),
+        ],
+        archive(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        app.list_messages(None, "INBOX", None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+#[tokio::test]
 async fn writes_require_valid_uid_and_safe_move() {
     let f = Temp::new();
     let s = Server::new().await;

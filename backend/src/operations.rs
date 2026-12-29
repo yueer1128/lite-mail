@@ -58,7 +58,11 @@ pub(super) enum Edit {
     Batch(MessageFlag, bool, Vec<(i64, u32)>),
     Seen(bool),
     Starred(bool),
+    Move(MoveTarget),
+}
+pub(super) enum MoveTarget {
     Trash,
+    Archive,
 }
 #[derive(Clone, Copy)]
 pub(super) enum PartRequest {
@@ -258,8 +262,22 @@ impl Backend {
         self.move_to_trash_checked(id, None).await
     }
     pub async fn move_to_trash_checked(&self, id: i64, expected: Option<(i64, i64)>) -> Result<()> {
-        self.checked_operation(id, expected, |loc| Request::Edit(id, loc, Edit::Trash))
-            .await?;
+        self.move_checked(id, expected, MoveTarget::Trash).await
+    }
+    pub async fn archive_checked(&self, id: i64, account: i64, version: i64) -> Result<()> {
+        self.move_checked(id, Some((account, version)), MoveTarget::Archive)
+            .await
+    }
+    async fn move_checked(
+        &self,
+        id: i64,
+        expected: Option<(i64, i64)>,
+        target: MoveTarget,
+    ) -> Result<()> {
+        self.checked_operation(id, expected, |loc| {
+            Request::Edit(id, loc, Edit::Move(target))
+        })
+        .await?;
         Ok(())
     }
     pub async fn list_attachments(&self, id: i64) -> Result<Vec<Attachment>> {

@@ -103,18 +103,20 @@ function showActions(m,el,reset=true){
   $("seen").textContent=m.seen?"标为未读":"标为已读";
   $("starred").textContent=m.starred?"取消星标":"加星";
   for(const kind of ["reply","forward"])$(kind).onclick=()=>launch(m.account_id,kind,m.id);
-  for(const action of ["seen","starred","trash"]){
+  const controls=["seen","starred","archive","trash"];
+  for(const action of controls){
     $(action).disabled=false;
     $(action).onclick=async()=>{
-      if(action==="trash"&&!await ask("移至废纸篓？",m.subject||"无主题"))return;
+      const move=action==="archive"||action==="trash";
+      if(move&&!await ask(action==="archive"?"移至服务器归档文件夹？":"移至废纸篓？",
+        address(m.account_id)+"\n"+(m.subject||"无主题")))return;
       if(current!==el)return;
-      const controls=["seen","starred","trash"];
       controls.forEach(k=>$(k).disabled=true);
       $("actionError").textContent="";
       try{
-        const result=await invoke("change_message",{...versioned(m.account_id),message:m.id,action,value:!m[action]});
+        const result=await invoke("change_message",{...versioned(m.account_id),message:m.id,action,value:move||!m[action]});
         if(el.isConnected){
-          if(action==="trash"){
+          if(move){
             const adjacent=el.nextElementSibling||el.previousElementSibling;
             el.remove();
             if(current===el){if(adjacent)adjacent.click();else await list()}
@@ -134,7 +136,8 @@ function showActions(m,el,reset=true){
         accounts=await invoke("inboxes");
         renderAccounts();
         loadFolders();
-      }catch(e){if(current===el)$("actionError").textContent=why(e)+" 请刷新核对后重试。"}
+      }catch(e){if(current===el)$("actionError").textContent=action==="archive"&&e.code==="UNSUPPORTED"?
+        "服务器不支持移动，或无法确定唯一的归档文件夹。":why(e)+" 请刷新核对后重试。"}
       finally{if(current===el)controls.forEach(k=>$(k).disabled=false)}
     };
   }

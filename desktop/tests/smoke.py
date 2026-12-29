@@ -127,7 +127,7 @@ def run(folder,empty=False,recovery=False):
                     js("document.querySelector('.row').click()")
                     for mode in ['light','dark']:
                         js("document.documentElement.dataset.theme='%s'" % mode)
-                        visible('starred','reply','trash','seen')
+                        visible('starred','reply','archive','trash','seen')
             if editor:
                 viewport(570,450,1)
                 js("""$('attachments').append(document.createElement('button'));
@@ -163,7 +163,7 @@ def run(folder,empty=False,recovery=False):
                 assert js("document.activeElement.dataset.mid==='4999'")
                 js("document.activeElement.click()")
                 wait("$('text').textContent.startsWith('正文 4999')")
-                visible('back','trash')
+                visible('back','archive','trash')
                 viewport(1280,800,1)
                 assert js("document.querySelector('section').offsetWidth===390")
                 js("$('listGrip').dispatchEvent(new MouseEvent('dblclick'));document.querySelector('.row').click()")
@@ -407,6 +407,17 @@ def run(folder,empty=False,recovery=False):
             js("document.querySelector('#starred').click()")
             wait("document.querySelector('#actionError').textContent.length>0")
             assert js("document.querySelector('#starred').textContent==='取消星标'")
+            events.clear()
+            js("$('archive').click()")
+            assert js("$('question').textContent.includes('归档') && $('warning').textContent.includes('@example.test')")
+            js("$('no').click()")
+            wait("!$('confirm').open")
+            assert not any(url.endswith('/change_message') for url in events)
+            before=js("current.dataset.mid")
+            js("$('archive').click();$('yes').click()")
+            wait("!$('archive').disabled && $('actionError').textContent.length>0 && !$('confirm').open")
+            assert events.count('http://ipc.localhost/change_message')==1,events
+            assert js("current.dataset.mid")==before and js("$('rows').childElementCount===50")
             js("document.querySelector('#trash').click();document.querySelector('#yes').click()")
             wait("document.querySelector('#actionError').textContent.length>0")
             assert js("document.querySelectorAll('.row').length===50")

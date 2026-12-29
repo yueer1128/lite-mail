@@ -481,6 +481,14 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 
 后端 27 项单元测试、9 项回环测试、桌面 3 项测试与 WebView2 回归通过。合成数据覆盖 53 个附件跨页、中文及百分号字面搜索、账号隔离、移除后清理和写信窗口权限。查看、翻页和搜索只观察到三次 known_files 请求，没有触发下载。真实文件选择器交互仍未复测。
 
+### 阶段 8 · 批量标记与单封归档
+
+多选最多 50 封，按账号依次处理。每组校验账号版本、文件夹和 UIDVALIDITY，执行一次 UID STORE，再按 UID 回读标记。只更新已确认的记录，未提交或未确认的邮件保留选择。
+
+单封归档通过主窗口 change_message 传入 archive 意图。后端复用移动流程，要求 MOVE 和唯一可选的 \Archive 目录，拒绝源目录、INBOX、废纸篓或垃圾邮件角色冲突。不按目录名称猜测，不用复制后删除代替移动。核对 UIDVALIDITY 和源 UID，移动成功且源 UID 消失后移除本地源记录。目标目录按需刷新，不推断新 UID。
+
+本地模拟 IMAP 覆盖归档成功、配置过期、目录缺失或冲突、移动后源 UID 仍存在。WebView2 合成账号覆盖确认取消、失败后保留当前邮件和不同窗口尺寸下的按钮点击区域。未对真实邮箱执行移动。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)
