@@ -42,7 +42,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=7 => {}
+            1..=8 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -78,6 +78,9 @@ impl Store {
              email TEXT NOT NULL COLLATE NOCASE,name TEXT NOT NULL,PRIMARY KEY(account,email));
              PRAGMA user_version=7;",
             )?;
+        }
+        if version < 8 {
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS signatures(account INTEGER PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,body TEXT NOT NULL); PRAGMA user_version=8;")?;
         }
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
@@ -190,6 +193,36 @@ impl Store {
             return Err(Error::AccountChanged);
         }
         Ok(c)
+    }
+    pub fn signature(&self, account: i64, version: i64, update: Option<String>) -> Result<String> {
+        let db = self.lock()?;
+        if Self::config(&db, account)?.1 != version {
+            return Err(Error::AccountChanged);
+        }
+        if let Some(text) = update {
+            if text.len() > 8192 {
+                return Err(Error::Limit);
+            }
+            if text.contains('\0') {
+                return Err(Error::Invalid);
+            }
+            if text.trim().is_empty() {
+                db.execute("DELETE FROM signatures WHERE account=?", [account])?;
+            } else {
+                db.execute(
+                    "INSERT OR REPLACE INTO signatures VALUES(?,?)",
+                    params![account, text],
+                )?;
+            }
+        }
+        Ok(db
+            .query_row(
+                "SELECT body FROM signatures WHERE account=?",
+                [account],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
     }
     pub fn contacts(
         &self,

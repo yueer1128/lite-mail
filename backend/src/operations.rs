@@ -86,6 +86,16 @@ impl State {
     }
 }
 impl Backend {
+    pub async fn signature(
+        &self,
+        account: i64,
+        version: i64,
+        update: Option<String>,
+    ) -> Result<String> {
+        self.0
+            .local(move |db| db.signature(account, version, update))
+            .await
+    }
     pub async fn contacts(&self, account: i64, version: i64) -> Result<Vec<(String, String)>> {
         self.0
             .local(move |db| db.contacts(account, version, None))

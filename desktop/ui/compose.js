@@ -6,7 +6,7 @@ let seq=0,stored=0,timer,saved=false,locked=false,busy=false,ime=false,loaded=fa
 let queue=Promise.resolve();
 function controls(){
   const blocked=!loaded||busy||locked;
-  for(const id of [...inputs,"send","save","attach","switch","book"])$(id).disabled=blocked;
+  for(const id of [...inputs,"send","save","attach","switch","book","signature"])$(id).disabled=blocked;
   for(const button of $("attachments").children)button.disabled=blocked;
   $("discard").disabled=busy||!loaded||(!saved&&locked);
   $("close").disabled=busy;
@@ -160,6 +160,7 @@ controls();
 })();
 
 function identities(data){
+  signature=data.signature;
   contacts=data.contacts;
   $("suggestions").replaceChildren();
   $("from").textContent=data.address;
@@ -172,7 +173,36 @@ function identities(data){
     el.append(option);
   }
 }
-let contacts=[];
+let contacts=[],signature="";
+$("signature").onclick=()=>{
+  $("signatureOwner").textContent=$("from").textContent;
+  $("signatureText").value=signature;
+  $("signatureInfo").textContent="留空保存可清除签名。插入位置为正文光标处。";
+  $("signatureBox").showModal();
+};
+$("signatureCancel").onclick=()=>$("signatureBox").close();
+async function saveSignature(insert){
+  const text=$("signatureText").value;
+  if(tooLarge(text,8192)){$("signatureInfo").textContent="签名最多 8 KiB。";return}
+  const box=$("signatureBox");
+  if(box.dataset.pending)return;
+  box.dataset.pending="1";
+  box.oncancel=e=>e.preventDefault();
+  $("signatureCancel").disabled=true;
+  try{
+    signature=await invoke("save_signature",{text});
+    box.close();
+    if(insert&&signature){
+      const body=$("text"),pos=body.selectionStart;
+      const block=(pos?"\n\n":"")+"-- \n"+signature+"\n";
+      body.setRangeText(block,pos,pos,"end");
+      body.focus();changed();
+    }
+  }catch(e){$("signatureInfo").textContent=e.message||"保存失败。"}
+  finally{delete box.dataset.pending;box.oncancel=null;$("signatureCancel").disabled=false}
+}
+$("signatureSave").onclick=()=>saveSignature(false);
+$("signatureInsert").onclick=()=>saveSignature(true);
 for(const id of ["to","cc","bcc"]){
   const field=$(id);
   field.setAttribute("list","suggestions");

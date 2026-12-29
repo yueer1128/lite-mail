@@ -174,6 +174,7 @@ pub async fn compose(handle: AppHandle, app: State<'_, Desktop>, start: Start) -
 }
 #[derive(Serialize)]
 pub struct Data {
+    signature: String,
     contacts: Vec<(String, String)>,
     identities: Vec<(String, String, String)>,
     address: String,
@@ -211,6 +212,16 @@ impl Editor {
     }
 }
 #[tauri::command]
+pub async fn save_signature(app: State<'_, Desktop>, text: String) -> Reply<String> {
+    let guard = app.editor.lock().await;
+    let e = guard.as_ref().ok_or(Error::Stale)?;
+    e.editable()?;
+    Ok(app
+        .backend
+        .signature(e.account, e.version, Some(text))
+        .await?)
+}
+#[tauri::command]
 pub async fn update_contact(
     app: State<'_, Desktop>,
     email: String,
@@ -241,6 +252,7 @@ pub async fn editor_data(app: State<'_, Desktop>) -> Reply<Data> {
         vec![]
     };
     Ok(Data {
+        signature: app.backend.signature(e.account, e.version, None).await?,
         contacts: app.backend.contacts(e.account, e.version).await?,
         identities,
         address: e.address.clone(),

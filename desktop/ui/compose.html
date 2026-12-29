@@ -5,7 +5,10 @@
 <link rel="stylesheet" href="mail.css"><link rel="stylesheet" href="compose.css">
 <script src="theme.js"></script><script defer src="compose.js"></script></head>
 <body>
-<header><h1>写邮件</h1><button id="book">通讯录</button><button id="attach">添加附件</button><button id="save">存草稿</button><button id="discard">丢弃</button></header>
+<header><h1>写邮件</h1><button id="book">通讯录</button><button id="signature">签名</button><button id="attach">添加附件</button><button id="save">存草稿</button><button id="discard">丢弃</button></header>
+<dialog id="signatureBox"><h2>发件签名</h2><p id="signatureOwner"></p>
+<label>纯文本签名<textarea id="signatureText" rows="6" maxlength="8192"></textarea></label>
+<p id="signatureInfo" role="status"></p><div class="actions"><button id="signatureCancel">取消</button><button id="signatureSave">保存</button><button id="signatureInsert" class="primary">保存并插入</button></div></dialog>
 <datalist id="suggestions"></datalist>
 <dialog id="contacts"><h2>本地通讯录</h2><p id="bookOwner"></p>
 <label>联系人<select id="people"></select></label>

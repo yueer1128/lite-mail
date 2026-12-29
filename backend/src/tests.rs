@@ -1897,8 +1897,30 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        7
+        8
     );
+}
+
+#[test]
+fn signatures_follow_account_and_version() {
+    let f = Temp::new();
+    let db = f.db();
+    let a = save(&db, config(1));
+    let b = save(&db, config(2));
+    db.signature(a, 1, Some("祝好\n王".into())).unwrap();
+    assert_eq!(
+        db.signature(a, 2, Some("x".into())),
+        Err(Error::AccountChanged)
+    );
+    assert_eq!(
+        db.signature(a, 1, Some("x".repeat(8193))),
+        Err(Error::Limit)
+    );
+    assert_eq!(db.signature(b, 1, None).unwrap(), "");
+    drop(db);
+    let db = f.db();
+    assert_eq!(db.signature(a, 1, None).unwrap(), "祝好\n王");
+    assert_eq!(db.signature(a, 1, Some(" ".into())).unwrap(), "");
 }
 
 #[test]

@@ -576,6 +576,10 @@ SQLite 版本 6 使用 FTS5 trigram 索引已缓存正文。首次升级扫描�
 
 写信窗口新增通讯录，可新增地址、修改姓名、删除和加入收件人。收件人、抄送和密送框使用当前发件账号的本地建议，最多显示 20 项。切换发件人时替换名单，不自动收集邮件地址。数据库版本 7，移除账号时级联删除。通过 44 项库测试、9 项回环测试、3 项桌面测试和构建，覆盖重启、账号隔离、错误地址及大小写去重。
 
+### 阶段 19.3 · 按发件账号管理签名
+
+写信窗口通过“签名”保存或清除不超过 8 KiB 的纯文本签名。选择“保存并插入”时在光标处添加签名，保留原正文。切换账号时加载对应签名，既有正文保持不变。数据库版本 8。通过 45 项库测试、9 项回环测试、3 项桌面测试和构建，包含重启、过期版本、清除和大小限制。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

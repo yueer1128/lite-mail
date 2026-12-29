@@ -23,6 +23,7 @@ fn main() {
         "compose",
         "editor_data",
         "update_contact",
+        "save_signature",
         "save_editor",
         "edit_file",
         "submit_editor",
