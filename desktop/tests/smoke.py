@@ -717,6 +717,8 @@ if __name__=='__main__':
         run(Path(temp)/'seeded')
         if '--operations' in sys.argv:
             with closing(sqlite3.connect(Path(temp)/'seeded/Lite-Mail/mail.sqlite3')) as db,db:
+                # Seed legacy payloads for the transactional protection upgrade.
+                db.execute("PRAGMA user_version=13")
                 content=json.dumps(dict(to=['local@example.test'],cc=[],bcc=[],subject='held',text='held body'))
                 mid=db.execute("INSERT INTO drafts(account,revision,content) VALUES(1,1,?)",(content,)).lastrowid
                 db.execute("""INSERT INTO outbox(operation,account,draft,revision,sender,message_id,wire,recipients,state)

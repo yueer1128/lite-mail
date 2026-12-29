@@ -624,6 +624,10 @@ IMAP 使用 993，Gmail 发信使用 465。Outlook 发信和连接测试共用 5
 
 单封或批量已读、星标操作遇到断网、代理不可用或超时后，在本地保存期望值并更新列表，侧栏显示待同步数量。每次成功刷新后按账号、文件夹和 UIDVALIDITY 尝试一组，最多 50 封，仅清理服务器确认的标记。邮件移除后相关记录级联删除。移动、删除、发信不自动排队。SQLite 版本 13，待统一测试。
 
+### 阶段 28 · Windows 发件数据保护与正文缓存上限
+
+数据库版本 14 通过当前用户的 Windows DPAPI 保护草稿内容、草稿附件数据和 SMTP 原始快照，升级在事务内逐条处理。旧客户端无法打开升级后的数据库。复制数据库到其他用户环境可能无法解密。邮件元数据、文件名、收件正文及全文索引仍为明文，未承诺清除历史残留。按账号可设 64、256、1024 或 4096 MiB 的正文与排版预算，默认不限。应用上限和新增缓存时按写入顺序淘汰，不计索引、附件描述、草稿和发信快照。待统一测试。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

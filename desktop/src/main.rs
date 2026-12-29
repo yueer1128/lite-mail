@@ -48,6 +48,7 @@ struct Inbox {
     proxy: String,
     proxy_auth: bool,
     pending_flags: u64,
+    cache_mib: u32,
     last_refresh: Option<i64>,
     cached: u64,
     unread: Option<u64>,
@@ -66,6 +67,7 @@ async fn inboxes(app: State<'_, Desktop>) -> Reply<Vec<Inbox>> {
             version: a.version.to_string(),
             proxy_auth: a.proxy_auth,
             pending_flags: a.pending_flags,
+            cache_mib: a.cache_mib,
             proxy: match a.route {
                 Route::Direct | Route::System => String::new(),
                 Route::Http(p) | Route::Socks(p) => p.to_string(),
@@ -422,6 +424,7 @@ fn main() {
             conversation,
             actions::download_file,
             editor::drafts,
+            actions::cache_limit,
             editor::sent_copy,
             editor::compose,
             editor::editor_data,

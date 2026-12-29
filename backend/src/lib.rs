@@ -350,6 +350,24 @@ impl Backend {
     pub async fn cached_body(&self, id: i64) -> Result<String> {
         self.0.local(move |db| db.body(id)).await
     }
+    pub async fn cache_limit(&self, account: i64, version: i64, mib: u32) -> Result<usize> {
+        let state = self.0.state.lock().await;
+        if state.closed {
+            return Err(Error::Cancelled);
+        }
+        let guard = state
+            .body_writes
+            .get(&account)
+            .map(|lock| lock.clone().try_write_owned())
+            .transpose()
+            .map_err(|_| Error::Blocked)?;
+        self.0
+            .local(move |db| {
+                let _guard = guard;
+                db.cache_limit(account, version, mib)
+            })
+            .await
+    }
     /// Refuse cleanup while a download could repopulate this account's cache.
     pub async fn clear_cached_bodies(&self, account: i64, version: i64) -> Result<usize> {
         let mut state = self.0.state.lock().await;

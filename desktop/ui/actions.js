@@ -44,6 +44,7 @@ $("config").oncancel=cancelSettings;
 function selectAccount(){
   edited=info($("which").value);
   $("cacheStatus").textContent="";
+  $("cacheLimit").value=String(edited.cache_mib);
   $("last").textContent=edited.last_refresh===null?"尚未同步":"最近同步 "+fmt(edited.last_refresh);
   $("mode").value=edited.route;
   const servers=edited.servers;
@@ -112,6 +113,18 @@ async function commitSettings(remove){
 }
 $("apply").onclick=()=>commitSettings(false);
 $("remove").onclick=()=>commitSettings(true);
+$("setLimit").onclick=async()=>{
+  const {account_id:id,version,address}=edited,mib=Number($("cacheLimit").value);
+  if(mib&&!await ask("应用正文缓存上限？",address+"\n将优先移除较早缓存的正文与排版。超出上限的正文须重新下载，不影响服务器邮件和草稿。"))return;
+  $("setLimit").disabled=true;
+  try{
+    const count=await invoke("cache_limit",{account:id,version,mib});
+    if(info(id))info(id).cache_mib=mib;
+    if(edited.account_id===id)$("cacheStatus").textContent="上限已更新，清理了 "+count+" 封正文。";
+    if(count&&(!account||account===id))await list();
+  }catch(e){$("cacheStatus").textContent=why(e)}
+  finally{$("setLimit").disabled=false}
+};
 $("clearBodies").onclick=async()=>{
   const {account_id:id,version,address}=edited;
   if(!await ask("清理本机正文缓存？",address+"\n将清除该账号所有文件夹的本地正文，离线时无法阅读或搜索这些正文。再次打开时会尝试联网下载。\n保留邮件列表、附件索引、草稿和发送记录，不影响服务器邮件。"))return;

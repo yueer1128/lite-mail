@@ -29,6 +29,7 @@
     "allow-batch-move",
     "allow-download-file",
     "allow-drafts",
+    "allow-cache-limit",
     "allow-sent-copy",
     "allow-compose"
   ]

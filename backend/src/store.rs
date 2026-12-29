@@ -1,6 +1,8 @@
 use super::*;
+mod cache;
 mod outgoing;
 mod pending;
+mod protection;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Mutex;
 
@@ -54,13 +56,14 @@ impl Store {
     pub fn open(path: &std::path::Path, vault: Box<dyn Vault>) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.pragma_update(None, "foreign_keys", true)?;
+        db.pragma_update(None, "secure_delete", true)?;
         // REPLACE must also fire the old body's FTS delete trigger.
         db.pragma_update(None, "recursive_triggers", true)?;
         let tx = db.transaction()?;
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=13 => {}
+            1..=14 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -138,6 +141,12 @@ impl Store {
                 star INTEGER NOT NULL, wanted INTEGER NOT NULL,
                 PRIMARY KEY(message,star)); PRAGMA user_version=13;",
             )?;
+        }
+        if version < 14 {
+            protection::migrate(&tx)?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS cache_policy(account INTEGER PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, mib INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS body_usage(seq INTEGER PRIMARY KEY AUTOINCREMENT,message INTEGER NOT NULL UNIQUE REFERENCES bodies(message) ON DELETE CASCADE,bytes INTEGER NOT NULL);
+            INSERT OR IGNORE INTO body_usage(message,bytes) SELECT b.message,length(CAST(b.plain AS BLOB))+coalesce(length(CAST(f.runs AS BLOB)),0) FROM bodies b LEFT JOIN body_format f ON b.message=f.message ORDER BY b.message; PRAGMA user_version=14;")?;
         }
         tx.execute(
             "UPDATE outbox SET state='failed',stage='\"recovery\"',error='CANCELLED'
@@ -500,7 +509,7 @@ impl Store {
         let db = self.lock()?;
         let mut q = db.prepare(
             "SELECT a.id,a.address,a.version,a.route,f.refreshed,count(m.id),
-            coalesce(sum(m.seen=0),0),a.imap_host,a.imap_port,a.smtp_host,a.smtp_port,a.smtp_starttls,a.login,EXISTS(SELECT 1 FROM proxy_credentials WHERE account=a.id),(SELECT count(*) FROM pending_flags p JOIN messages pm ON pm.id=p.message WHERE pm.account=a.id) FROM accounts a
+            coalesce(sum(m.seen=0),0),a.imap_host,a.imap_port,a.smtp_host,a.smtp_port,a.smtp_starttls,a.login,EXISTS(SELECT 1 FROM proxy_credentials WHERE account=a.id),(SELECT count(*) FROM pending_flags p JOIN messages pm ON pm.id=p.message WHERE pm.account=a.id),coalesce((SELECT mib FROM cache_policy WHERE account=a.id),0) FROM accounts a
             LEFT JOIN folders f ON a.id=f.account AND f.name='INBOX'
             LEFT JOIN messages m ON m.account=a.id AND m.folder='INBOX'
             GROUP BY a.id ORDER BY a.id",
@@ -524,6 +533,7 @@ impl Store {
                 },
                 r.get(13)?,
                 r.get(14)?,
+                r.get(15)?,
             ))
         })?
         .map(|row| {
@@ -538,8 +548,10 @@ impl Store {
                 servers,
                 proxy_auth,
                 pending_flags,
+                cache_mib,
             ) = row?;
             Ok(InboxSummary {
+                cache_mib,
                 pending_flags,
                 proxy_auth,
                 servers,
@@ -964,6 +976,10 @@ impl Store {
                         let json = serde_json::to_string(&runs).map_err(|_| Error::Storage)?;
                         tx.execute("INSERT INTO body_format VALUES(?,?)", params![mid, json])?;
                     }
+                    tx.execute("INSERT OR REPLACE INTO body_usage(message,bytes)
+                        SELECT b.message,length(CAST(b.plain AS BLOB))+coalesce(length(CAST(f.runs AS BLOB)),0)
+                        FROM bodies b LEFT JOIN body_format f ON b.message=f.message WHERE b.message=?",[mid])?;
+                    Self::trim_cache(&tx, id)?;
                 }
                 tx.execute(
                     "INSERT OR REPLACE INTO threading VALUES(?,?)",

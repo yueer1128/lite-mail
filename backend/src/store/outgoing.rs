@@ -31,10 +31,20 @@ impl Store {
         if Self::config(&tx, account)?.1 != version {
             return Err(Error::AccountChanged);
         }
+        let data = tx
+            .query_row(
+                "SELECT content FROM drafts WHERE id=? AND account=? AND revision=?",
+                params![key.id, key.account, key.revision],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::DraftConflict)?;
+        if protection::draft(data)?.thread.is_some() {
+            return Err(Error::DraftConflict);
+        }
         if tx.execute(
             "UPDATE drafts SET account=?, revision=revision+1
              WHERE id=? AND account=? AND revision=?
-               AND json_extract(content,'$.thread') IS NULL
                AND NOT EXISTS(SELECT 1 FROM outbox WHERE draft=drafts.id)",
             params![account, key.id, key.account, key.revision],
         )? != 1
@@ -50,18 +60,19 @@ impl Store {
     }
     pub fn draft_titles(&self, account: i64) -> Result<Vec<(DraftKey, String)>> {
         let db = self.lock()?;
-        let mut q=db.prepare("SELECT id,revision,json_extract(content,'$.subject') FROM drafts WHERE account=? ORDER BY id DESC")?;
-        Ok(q.query_map([account], |r| {
-            Ok((
-                DraftKey {
-                    account,
-                    id: r.get(0)?,
-                    revision: r.get(1)?,
-                },
-                r.get(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+        let mut q =
+            db.prepare("SELECT id,revision,content FROM drafts WHERE account=? ORDER BY id DESC")?;
+        let mut rows = q.query([account])?;
+        let mut titles = vec![];
+        while let Some(r) = rows.next()? {
+            let key = DraftKey {
+                account,
+                id: r.get(0)?,
+                revision: r.get(1)?,
+            };
+            titles.push((key, protection::draft(r.get(2)?)?.subject));
+        }
+        Ok(titles)
     }
     pub fn drafts(&self, account: i64) -> Result<Vec<DraftKey>> {
         Self::keys(&*self.lock()?, account)
@@ -85,7 +96,7 @@ impl Store {
             return Err(Error::DraftConflict);
         }
         draft.validate()?;
-        let data = json(&draft)?;
+        let data = protection::transform(Zeroizing::new(json(&draft)?).as_bytes(), true)?;
         let mut db = self.lock()?;
         let tx = db.transaction()?;
         Self::config(&tx, account)?;
@@ -114,7 +125,7 @@ impl Store {
         for (pos, f) in draft.files.into_iter().enumerate() {
             tx.execute(
                 "INSERT INTO draft_files VALUES(?,?,?,?)",
-                params![key.id, pos, f.name, f.bytes],
+                params![key.id, pos, f.name, protection::transform(&f.bytes, true)?],
             )?;
         }
         tx.commit()?;
@@ -122,7 +133,7 @@ impl Store {
     }
     pub fn draft(&self, key: DraftKey) -> Result<Draft> {
         let db = self.lock()?;
-        let mut draft: Draft = decode_json(
+        let mut draft: Draft = protection::draft(
             db.query_row(
                 "SELECT content FROM drafts WHERE id=? AND account=? AND revision=?",
                 params![key.id, key.account, key.revision],
@@ -142,6 +153,9 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        for file in &mut draft.files {
+            file.bytes = protection::transform(&file.bytes, false)?;
+        }
         Ok(draft)
     }
     pub fn discard(&self, key: DraftKey) -> Result<()> {
@@ -294,7 +308,7 @@ impl Store {
             return Err(Error::DraftConflict);
         }
         tx.execute("INSERT INTO outbox(operation,account,draft,revision,sender,message_id,wire,recipients,state,stage)
-            VALUES(?,?,?,?,?,?,?,?,'sending','\"before_data\"')",params![r.operation,key.account,key.id,key.revision,sub.login.config.address,r.message_id,sub.wire,json(&r.recipients)?])?;
+            VALUES(?,?,?,?,?,?,?,?,'sending','\"before_data\"')",params![r.operation,key.account,key.id,key.revision,sub.login.config.address,r.message_id,protection::transform(&sub.wire,true)?,json(&r.recipients)?])?;
         tx.commit()?;
         Ok(Prepared::New(Box::new(sub)))
     }
@@ -330,6 +344,7 @@ impl Store {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
         let wire:Vec<u8>=tx.query_row("SELECT wire FROM outbox WHERE account=? AND operation=? AND state='accepted' AND length(wire)>0",params![account,op],|r|r.get(0)).optional()?.ok_or(Error::Stale)?;
+        let wire = protection::transform(&wire, false)?;
         if tx.execute("INSERT OR IGNORE INTO sent_attempt VALUES(?)", [op])? != 1 {
             return Err(Error::Blocked);
         }
