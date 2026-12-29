@@ -454,9 +454,19 @@ impl Backend {
             );
             tokio::spawn(async move {
                 let result = core
-                    .run(id, Request::Page(folder, None), token, Some(gate))
+                    .run(
+                        id,
+                        Request::Page(folder, None),
+                        token.clone(),
+                        Some(gate.clone()),
+                    )
                     .await
                     .map(|_| ());
+                if result.is_ok() {
+                    core.flush_pending(id, gate, token).await;
+                } else {
+                    drop(token);
+                }
                 let mut state = core.state.lock().await;
                 if state
                     .jobs
@@ -508,6 +518,14 @@ enum ComposeMode {
     Forward,
 }
 impl Core {
+    // A successful page refresh is independent of offline flag delivery.
+    // Limit replay to one folder/flag group per refresh, with no automatic moves.
+    async fn flush_pending(&self, id: i64, gate: Arc<Mutex<()>>, mut token: watch::Receiver<bool>) {
+        let _guard = tokio::select! {biased;_=token.changed()=>return,g=gate.lock()=>g};
+        if let Ok(Some(req)) = self.local(move |db| db.next_pending(id)).await {
+            let _ = self.run(id, req, token, None).await;
+        }
+    }
     async fn run(
         &self,
         id: i64,
@@ -515,6 +533,11 @@ impl Core {
         mut token: watch::Receiver<bool>,
         gate: Option<Arc<Mutex<()>>>,
     ) -> Result<Outcome> {
+        let can_defer = gate.is_some()
+            && matches!(
+                &req,
+                Request::Edit(_, _, Edit::Seen(_) | Edit::Starred(_) | Edit::Batch(..))
+            );
         let _guard = if let Some(lock) = gate {
             Some(
                 tokio::select! {biased; _=token.changed()=>return Err(Error::Cancelled), g=lock.lock_owned()=>g},
@@ -566,7 +589,15 @@ impl Core {
         let completed = tokio::select! {
             biased;
             _=token.changed()=>return Err(Error::Cancelled),
-            result=tokio::time::timeout(Duration::from_secs(45),work)=>result.map_err(|_|Error::Timeout)??,
+            result=tokio::time::timeout(Duration::from_secs(45),work)=>result.unwrap_or(Err(Error::Timeout)),
+        };
+        let completed = match completed {
+            Err(e) if can_defer && e.retryable() => {
+                return self
+                    .local(move |db| db.apply_flags(id, &req, None, check))
+                    .await;
+            }
+            other => other?,
         };
         let Some((login, change, _slot)) = completed else {
             return Ok(Outcome::Done);
@@ -575,8 +606,16 @@ impl Core {
         // checked inside the transaction immediately before commit.
         let outcome = match change {
             Change::Download(bytes) => return Ok(Outcome::Bytes(bytes)),
-            Change::Flags(_, flags) => Outcome::Flags(flags),
-            Change::Batch(ref rows) => Outcome::Batch(rows.clone()),
+            Change::Flags(mid, flags) => {
+                return self
+                    .local(move |db| db.apply_flags(id, &req, Some(vec![(mid, flags)]), check))
+                    .await;
+            }
+            Change::Batch(rows) => {
+                return self
+                    .local(move |db| db.apply_flags(id, &req, Some(rows), check))
+                    .await;
+            }
             Change::Moved(ref ids) => Outcome::Moved(ids.clone()),
             Change::Page { total, .. } => Outcome::Page(total),
             _ => Outcome::Done,

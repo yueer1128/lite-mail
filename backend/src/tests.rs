@@ -1962,7 +1962,7 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        12
+        13
     );
 }
 

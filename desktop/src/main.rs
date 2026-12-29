@@ -47,6 +47,7 @@ struct Inbox {
     route: &'static str,
     proxy: String,
     proxy_auth: bool,
+    pending_flags: u64,
     last_refresh: Option<i64>,
     cached: u64,
     unread: Option<u64>,
@@ -64,6 +65,7 @@ async fn inboxes(app: State<'_, Desktop>) -> Reply<Vec<Inbox>> {
             address: a.address,
             version: a.version.to_string(),
             proxy_auth: a.proxy_auth,
+            pending_flags: a.pending_flags,
             proxy: match a.route {
                 Route::Direct | Route::System => String::new(),
                 Route::Http(p) | Route::Socks(p) => p.to_string(),

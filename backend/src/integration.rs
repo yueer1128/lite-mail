@@ -92,6 +92,7 @@ impl ProxyChange {
 }
 
 pub struct InboxSummary {
+    pub pending_flags: u64,
     pub proxy_auth: bool,
     pub servers: ServerSettings,
     pub account: i64,

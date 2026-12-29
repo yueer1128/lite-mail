@@ -68,9 +68,10 @@ function renderAccounts(){
     const failure=syncErrors.get(a.account_id);
     const last=a.last_refresh===null?"尚未同步":"上次同步 "+fmt(a.last_refresh);
     const route=({direct:"直连",system:"Windows 系统代理",socks5:"SOCKS5",http_connect:"HTTP 代理"})[a.route]||a.route;
+    const pending=a.pending_flags?a.pending_flags+" 项标记待同步 · ":"";
     const status=syncing.has(a.account_id)?"正在同步…":failure?"同步失败 · "+failure:last;
-    button.append(node("span","sync crop"+(failure?" failed":""),status));
-    button.title=[a.address,route,last,failure].filter(Boolean).join(" · ");
+    button.append(node("span","sync crop"+(failure?" failed":""),pending+status));
+    button.title=[a.address,route,pending+last,failure].filter(Boolean).join(" · ");
     button.setAttribute("aria-pressed",String(account===a.account_id));
     button.onclick=()=>choose(a.account_id);
     $("accounts").append(button);

@@ -620,6 +620,10 @@ IMAP 使用 993，Gmail 发信使用 465。Outlook 发信和连接测试共用 5
 
 发送记录可按 Message-ID 核对唯一标记为已发送的服务器文件夹。仅 SMTP 已确认且未查到副本时，可手动确认追加原始邮件。写入前再次查重并持久化单次尝试，丢失响应后只核对，不自动重试。副本不改变投递状态。新提交在进入 DATA 前记录边界，重启时明确未到边界的恢复为失败，旧版或已越过边界的保留未知。数据库版本 12，待统一测试。
 
+### 阶段 27 · 离线标记队列
+
+单封或批量已读、星标操作遇到断网、代理不可用或超时后，在本地保存期望值并更新列表，侧栏显示待同步数量。每次成功刷新后按账号、文件夹和 UIDVALIDITY 尝试一组，最多 50 封，仅清理服务器确认的标记。邮件移除后相关记录级联删除。移动、删除、发信不自动排队。SQLite 版本 13，待统一测试。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

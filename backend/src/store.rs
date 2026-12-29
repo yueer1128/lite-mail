@@ -1,5 +1,6 @@
 use super::*;
 mod outgoing;
+mod pending;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Mutex;
 
@@ -59,7 +60,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=12 => {}
+            1..=13 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -130,6 +131,14 @@ impl Store {
             tx.execute_batch("CREATE TABLE IF NOT EXISTS sent_attempt(operation TEXT PRIMARY KEY REFERENCES outbox(operation) ON DELETE CASCADE); PRAGMA user_version=12;")?;
         }
         // Only new submissions carry this marker. Legacy rows remain uncertain.
+        if version < 13 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS pending_flags(
+                message INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+                star INTEGER NOT NULL, wanted INTEGER NOT NULL,
+                PRIMARY KEY(message,star)); PRAGMA user_version=13;",
+            )?;
+        }
         tx.execute(
             "UPDATE outbox SET state='failed',stage='\"recovery\"',error='CANCELLED'
             WHERE state='sending' AND stage='\"before_data\"'",
@@ -491,7 +500,7 @@ impl Store {
         let db = self.lock()?;
         let mut q = db.prepare(
             "SELECT a.id,a.address,a.version,a.route,f.refreshed,count(m.id),
-            coalesce(sum(m.seen=0),0),a.imap_host,a.imap_port,a.smtp_host,a.smtp_port,a.smtp_starttls,a.login,EXISTS(SELECT 1 FROM proxy_credentials WHERE account=a.id) FROM accounts a
+            coalesce(sum(m.seen=0),0),a.imap_host,a.imap_port,a.smtp_host,a.smtp_port,a.smtp_starttls,a.login,EXISTS(SELECT 1 FROM proxy_credentials WHERE account=a.id),(SELECT count(*) FROM pending_flags p JOIN messages pm ON pm.id=p.message WHERE pm.account=a.id) FROM accounts a
             LEFT JOIN folders f ON a.id=f.account AND f.name='INBOX'
             LEFT JOIN messages m ON m.account=a.id AND m.folder='INBOX'
             GROUP BY a.id ORDER BY a.id",
@@ -514,6 +523,7 @@ impl Store {
                     login: r.get(12)?,
                 },
                 r.get(13)?,
+                r.get(14)?,
             ))
         })?
         .map(|row| {
@@ -527,8 +537,10 @@ impl Store {
                 unread,
                 servers,
                 proxy_auth,
+                pending_flags,
             ) = row?;
             Ok(InboxSummary {
+                pending_flags,
                 proxy_auth,
                 servers,
                 account,
@@ -1105,6 +1117,7 @@ impl Store {
                 }
             }
         }
+        Self::overlay_pending(&tx, id)?;
         let stopped = cancel.borrow();
         if *stopped {
             return Err(Error::Cancelled);
