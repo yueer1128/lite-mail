@@ -36,11 +36,13 @@ impl Store {
     pub fn open(path: &std::path::Path, vault: Box<dyn Vault>) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.pragma_update(None, "foreign_keys", true)?;
+        // REPLACE must also fire the old body's FTS delete trigger.
+        db.pragma_update(None, "recursive_triggers", true)?;
         let tx = db.transaction()?;
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=5 => {}
+            1..=6 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -65,6 +67,9 @@ impl Store {
         if version < 5 {
             tx.execute_batch("CREATE TABLE body_format(message INTEGER PRIMARY KEY REFERENCES bodies(message) ON DELETE CASCADE, runs TEXT NOT NULL);
             PRAGMA user_version=5;")?;
+        }
+        if version < 6 {
+            tx.execute_batch(include_str!("search.sql"))?;
         }
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
@@ -374,6 +379,10 @@ impl Store {
         limit: u32,
     ) -> Result<Vec<Message>> {
         let db = self.lock()?;
+        let body_only = term
+            .strip_prefix("body:")
+            .or_else(|| term.strip_prefix("正文："));
+        let term = body_only.unwrap_or(term).trim();
         let pattern = format!(
             "%{}%",
             term.replace('!', "!!")
@@ -385,12 +394,19 @@ impl Store {
         } else {
             "?1 IS NULL"
         };
+        // Quote the entire phrase. User punctuation is never FTS syntax.
+        let phrase = format!("\"{}\"", term.replace('"', "\"\""));
+        let body_match = if term.chars().count() >= 3 {
+            "m.id IN (SELECT rowid FROM body_fts WHERE body_fts MATCH ?10)"
+        } else {
+            "?10 IS NOT NULL AND b.plain LIKE ?5 ESCAPE '!'"
+        };
         let mut q=db.prepare_cached(&format!(
             "SELECT id,account,stamp,subject,sender,seen,starred,size,b.message IS NOT NULL
              FROM messages m LEFT JOIN bodies b ON b.message=m.id
              WHERE {scope} AND folder=?2 AND (stamp,id)<(?3,?4)
              AND (NOT ?7 OR seen=0) AND (NOT ?8 OR starred=1)
-             AND (?5='%%' OR subject LIKE ?5 ESCAPE '!' OR sender LIKE ?5 ESCAPE '!' OR b.plain LIKE ?5 ESCAPE '!')
+             AND ((NOT ?9 AND (?5='%%' OR subject LIKE ?5 ESCAPE '!' OR sender LIKE ?5 ESCAPE '!')) OR ({body_match}))
              ORDER BY stamp DESC,id DESC LIMIT ?6"))?;
         let (stamp, id) = before.unwrap_or((i64::MAX, i64::MAX));
         Ok(q.query_map(
@@ -402,7 +418,9 @@ impl Store {
                 pattern,
                 limit,
                 filter == InboxFilter::Unread,
-                filter == InboxFilter::Starred
+                filter == InboxFilter::Starred,
+                body_only.is_some(),
+                phrase
             ],
             |r| {
                 Ok(Message {

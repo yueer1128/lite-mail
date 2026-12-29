@@ -223,6 +223,49 @@ fn burst_gaps_survive_restart_and_merge_only_after_commit() {
 }
 
 #[test]
+fn full_text_literal_replacement_and_cleanup() {
+    let f = Temp::new();
+    let db = f.db();
+    let a = save(&db, config(1));
+    let b = save(&db, config(2));
+    let put = |account, mid, text: &str| {
+        db.commit(
+            &db.login(account).unwrap(),
+            Change::Content(
+                mid,
+                Some(text.to_owned()),
+                vec![],
+                ThreadHeaders::default(),
+                vec![],
+            ),
+            token(),
+        )
+        .unwrap()
+    };
+    for (account, mid) in [(a, 1), (b, 2)] {
+        db.commit(&db.login(account).unwrap(), page(7, 1), token())
+            .unwrap();
+        put(account, mid, "项目进度 AbC \"OR\" %_!");
+    }
+    let count = |scope, term: &str| {
+        db.search(scope, "INBOX".into(), term.into(), InboxFilter::All, None)
+            .unwrap()
+            .messages
+            .len()
+    };
+    for term in ["项目进度", "正文：进度", "body:abc", "\"OR\"", "%_!"] {
+        assert_eq!(count(None, term), 2, "{term}");
+    }
+    assert_eq!(count(Some(a), "body:邮件"), 0);
+    assert_eq!(count(Some(a), "邮件"), 1);
+    put(a, 1, "新的内容");
+    assert_eq!(count(Some(a), "项目进度"), 0);
+    assert_eq!(count(Some(a), "新的内容"), 1);
+    db.clear_cached_bodies(b, 1).unwrap();
+    assert_eq!(count(None, "项目进度"), 0);
+}
+
+#[test]
 fn upgrade_v3_rechecks_unknown_ranges_and_preserves_body() {
     let f = Temp::new();
     let db = f.db();
@@ -246,7 +289,7 @@ fn upgrade_v3_rechecks_unknown_ranges_and_preserves_body() {
     drop(db);
     rusqlite::Connection::open(&f.0)
         .unwrap()
-        .execute_batch("DROP TABLE body_format; DROP TABLE sync_ranges; PRAGMA user_version=3;")
+        .execute_batch("DROP TRIGGER body_fts_insert; DROP TRIGGER body_fts_delete; DROP TRIGGER body_fts_update; DROP TABLE body_fts; DROP TABLE body_format; DROP TABLE sync_ranges; PRAGMA user_version=3;")
         .unwrap();
     let db = f.db();
     assert_eq!(anchor_uid(&db, id), 60 * 3);
@@ -255,6 +298,19 @@ fn upgrade_v3_rechecks_unknown_ranges_and_preserves_body() {
     db.commit(&login, sync_window(9, true), token()).unwrap();
     assert_eq!(anchor_uid(&db, id), 3);
     assert_eq!(db.body(mid).unwrap(), "cached");
+    assert_eq!(
+        db.search(
+            Some(id),
+            "INBOX".into(),
+            "body:cached".into(),
+            InboxFilter::All,
+            None
+        )
+        .unwrap()
+        .messages
+        .len(),
+        1
+    );
     assert_eq!(db.folder_summaries(id).unwrap()[0].cached, 60);
 }
 
@@ -1841,7 +1897,7 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        5
+        6
     );
 }
 
