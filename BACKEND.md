@@ -467,6 +467,14 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 
 单账号可切换已发现的文件夹、查询本地缓存和未读数，未同步显示未知。服务端原名作为键，修改版 UTF-7 仅在显示时解码。远端刷新先检查本地目录，再由 IMAP LIST 核实可选文件夹。保留本地旧目录，不提供远端改名或删除。历史加载按账号版本和文件夹取最小 UID，复核 UIDVALIDITY，每次最多补 50 封信封。按日期重新分页，避免把最旧日期误作最小 UID。回环测试覆盖重连、过期版本、历史追加。桌面模拟覆盖中文目录、账号隔离、联网失败保留缓存。25 项后端单元、9 项回环、2 项桌面测试和 WebView2 回归通过。
 
+### 阶段 6 · 自动收信与新邮件提醒
+
+默认手动刷新。主窗口恢复本机偏好，按账号选择启动检查、5 / 15 / 30 / 60 分钟周期和任务栏提醒。Rust 每个账号仅持有一个计时任务，延迟首轮或在启动时检查一次，调用现有 refresh 合并并发请求。断网等待下个周期，认证错误暂停。关闭定时检查停止后续触发，已发起的刷新可能完成。账号移除与修改配置时停止旧任务，退出不保留服务。
+
+同步前取 INBOX 的 UIDVALIDITY 与最大 UID。只统计同一代中 UID 更大的未读记录，首次建立缓存和 UIDVALIDITY 改变不触发提醒。仅拉最新 50 个信封，计数不保证覆盖两次检查之间的所有来信。只向窗口传账号 ID、计数与固定状态码。后台提醒调用 Windows 任务栏，不显示邮件内容。用户正在阅读时保留当前正文。
+
+后端 26 项单元、9 项回环、桌面 3 项测试通过。WebView2 合成邮箱覆盖独立配置、错误间隔拒绝、启动检查失败、模拟来信提示和阅读保持。未对真实邮箱开启定时任务，未实测长时间轮询或系统任务栏闪烁效果。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

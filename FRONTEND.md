@@ -134,6 +134,7 @@
 | 命令 | 参数 | 行为 |
 |---|---|---|
 | inboxes | 无 | 本地账号、版本、路由类型、最近成功时间、缓存总数与未读数。不取凭据 |
+| schedule | account、minutes、startup、notify | 主窗口按账号替换定时任务。0 关闭周期，startup 仅在本次调用时立即检查，notify 允许请求任务栏提醒 |
 | folders | account | 已发现文件夹、本地缓存数、未读数与同步时间 |
 | older | account、version、folder | 按最小 UID 向前同步一页，返回锚点之前的邮件数 |
 | messages | account、folder、term、filter、before | 默认 INBOX，账号为空时仅统一查询 INBOX。filter 支持 all（默认）、unread、starred。返回 items、next、envelopes、cached_bodies。最多保留 64 个游标，切换筛选时重新查第一页 |

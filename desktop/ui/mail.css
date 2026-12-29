@@ -30,6 +30,10 @@ input,select{padding:8px 12px;background:var(--side);width:100%;min-width:0}
 #accounts button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;padding:9px 10px}
 #accounts .sync{grid-column:1/-1;color:var(--muted);font-size:12px}
 #accounts .failed{color:var(--accent)}
+#automatic{margin-top:auto;text-align:left;padding-left:12px;font-size:13px;flex-shrink:0}
+#sidebar footer{margin-top:0}
+#schedule input{width:16px;height:16px;min-height:0;vertical-align:middle;margin:0 10px 0 0;accent-color:var(--accent)}
+#arrivals{background:var(--selected);color:var(--accent);border-radius:0;font-size:13px}
 #coverage{padding:12px 18px;border-bottom:1px solid var(--line)}
 #notice:not(:empty),#problem:not(:empty){padding:12px 16px;color:var(--accent);overflow-wrap:anywhere}
 .row{width:100%;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:4px 11px;text-align:left;border-radius:0;padding:10px 16px;border-bottom:1px solid var(--line);align-items:center}

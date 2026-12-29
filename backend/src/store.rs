@@ -205,6 +205,18 @@ impl Store {
             password: self.vault.read(&key)?,
         })
     }
+    pub fn inbox_watermark(&self, account: i64) -> Result<Option<(u32, u32)>> {
+        Ok(self.lock()?.query_row(
+            "SELECT f.validity,coalesce(max(m.uid),0) FROM folders f
+            LEFT JOIN messages m ON m.account=f.account AND m.folder=f.name AND m.validity=f.validity
+            WHERE f.account=? AND f.name='INBOX' AND f.validity IS NOT NULL GROUP BY f.validity",
+            [account],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
+    }
+    pub fn new_unread(&self, account: i64, (validity, uid): (u32, u32)) -> Result<u64> {
+        Ok(self.lock()?.query_row(
+            "SELECT count(*) FROM messages WHERE account=? AND folder='INBOX' AND validity=? AND uid>? AND seen=0",
+            params![account,validity,uid],|r|r.get(0))?)
+    }
     pub fn summaries(&self) -> Result<Vec<InboxSummary>> {
         let db = self.lock()?;
         let mut q = db.prepare(

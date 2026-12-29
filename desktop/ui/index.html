@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lite Mail</title><link rel="stylesheet" href="mail.css"><script defer src="mail.js"></script>
-<script defer src="actions.js"></script><script defer src="layout.js"></script>
+<script defer src="actions.js"></script><script defer src="layout.js"></script><script defer src="automatic.js"></script>
 </head>
 <body class="mailbox">
 <aside id="sidebar">
@@ -13,6 +13,7 @@
 <button id="drafts" disabled>草稿与发送记录</button>
 <div class="label">邮箱账号<button id="add" title="添加邮箱" aria-label="添加邮箱">＋</button></div>
 <nav id="accounts"></nav>
+<button id="automatic" disabled>自动收信</button>
 <footer><button id="settings" disabled>账号设置</button><button id="theme" title="切换主题">跟随系统</button></footer>
 <div class="divider" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击重置"></div>
 </aside>
@@ -27,6 +28,7 @@
 </div>
 <div id="coverage"></div>
 <div role="status" id="notice"></div>
+<button id="arrivals" hidden></button>
 <div id="scroll"><div id="rows"></div><button id="more" hidden>加载更多</button><button id="older" hidden>联网加载更早邮件</button></div>
 <div class="divider" id="listGrip" role="separator" aria-orientation="vertical" aria-label="邮件列表宽度" tabindex="0" title="拖动调整邮件列表宽度，双击重置"></div>
 </section>
@@ -50,6 +52,16 @@
 <div id="problem" role="alert"></div>
 <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="save">保存并同步</button></div>
 </form>
+</dialog>
+<dialog id="schedule">
+<h2>自动收信</h2>
+<label>邮箱账号<select id="autoAccount"></select></label>
+<label>检查收件箱<select id="interval"><option value="0">仅手动刷新</option><option value="5">每 5 分钟</option><option value="15">每 15 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option></select></label>
+<label><input id="startup" type="checkbox">下次启动时检查一次</label>
+<label><input id="attention" type="checkbox">有新未读邮件时闪烁任务栏图标</label>
+<p>仅在应用运行时按账号连接设置检查收件箱。保存后从下个周期开始，不自动下载正文。提醒不包含发件人、主题或正文。</p>
+<div id="autoError" role="alert" class="error"></div>
+<div class="actions"><button id="autoCancel">取消</button><button id="autoSave" class="primary">保存</button></div>
 </dialog>
 <dialog id="config">
 <h2>账号与连接</h2>

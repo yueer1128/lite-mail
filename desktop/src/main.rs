@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod actions;
+mod automatic;
 mod editor;
 #[cfg(windows)]
 mod memory;
@@ -10,6 +11,7 @@ use tauri::{Manager, State, WebviewWindowBuilder, webview::NewWindowResponse};
 
 struct Desktop {
     backend: Backend,
+    timers: automatic::Timers,
     editor: tokio::sync::Mutex<Option<editor::Editor>>,
     cursors: Mutex<VecDeque<(String, Cursor)>>,
 }
@@ -240,6 +242,7 @@ fn main() {
                 .map_err(|e| std::io::Error::other(e.description()))?;
             app.manage(Desktop {
                 backend,
+                timers: Default::default(),
                 editor: Default::default(),
                 cursors: Mutex::default(),
             });
@@ -264,6 +267,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             inboxes,
+            automatic::schedule,
             folders,
             older,
             messages,

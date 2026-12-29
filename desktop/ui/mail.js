@@ -84,7 +84,7 @@ function renderAccounts(){
   $("refresh").disabled=busy||!accounts.length;
   $("search").disabled=!accounts.length;
   $("filters").hidden=!accounts.length;
-  for(const key of ["settings","write","drafts"])$(key).disabled=!accounts.length;
+  for(const key of ["settings","write","drafts","automatic"])$(key).disabled=!accounts.length;
 }
 function setFilter(value){
   filter=value;
@@ -320,5 +320,6 @@ form.onsubmit=async e=>{
     renderAccounts();
     await list();
     document.body.dataset.ready="true";
+    window.dispatchEvent(new Event("inboxready"));
   }catch(e){$("hint").textContent="无法打开本地邮箱";$("notice").textContent=why(e)}
 })();

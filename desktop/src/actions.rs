@@ -29,10 +29,11 @@ pub async fn configure(
     if editor.is_some() {
         return Err(Error::Blocked.into());
     }
-    Ok(app
-        .backend
+    app.backend
         .update_connection(id(&account)?, id(&version)?, route(&mode, &proxy)?, code)
-        .await?)
+        .await?;
+    automatic::stop(&app, id(&account)?);
+    Ok(())
 }
 
 #[tauri::command]
@@ -45,10 +46,11 @@ pub async fn remove_account(
     if editor.is_some() {
         return Err(Error::Blocked.into());
     }
-    Ok(app
-        .backend
+    app.backend
         .remove_empty_account(id(&account)?, id(&version)?)
-        .await?)
+        .await?;
+    automatic::stop(&app, id(&account)?);
+    Ok(())
 }
 
 #[tauri::command]

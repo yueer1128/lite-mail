@@ -672,6 +672,26 @@ async fn older_and_reconnect() {
 }
 
 #[tokio::test]
+async fn notification_excludes_read_history_and_uid_reset() {
+    let f = Temp::new();
+    let server = Server::new().await;
+    let (app, a) = server.backend(&f).await;
+    let db = &app.0.store;
+    let login = db.login(a).unwrap();
+    assert_eq!(app.inbox_watermark(a).await.unwrap(), None);
+    db.commit(&login, page(1, 2), token()).unwrap();
+    let mark = app.inbox_watermark(a).await.unwrap().unwrap();
+    assert_eq!(mark, (1, 6));
+    let mut next = page(1, 4);
+    if let Change::Page { rows, .. } = &mut next {
+        rows[2].seen = true;
+    }
+    db.commit(&login, next, token()).unwrap();
+    assert_eq!(app.new_unread(a, mark).await.unwrap(), 1);
+    db.commit(&login, page(2, 7), token()).unwrap();
+    assert_eq!(app.new_unread(a, mark).await.unwrap(), 0);
+}
+#[tokio::test]
 async fn filtered_pages_bind_scope_and_skip_nonmatches() {
     let f = Temp::new();
     let server = Server::new().await;

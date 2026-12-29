@@ -6,6 +6,7 @@
   ],
   "permissions": [
     "allow-inboxes",
+    "allow-schedule",
     "allow-folders",
     "allow-older",
     "allow-messages",

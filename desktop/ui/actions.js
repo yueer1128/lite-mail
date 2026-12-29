@@ -83,8 +83,8 @@ async function commitSettings(remove){
     syncErrors.delete(cfg.account);
     accounts=await invoke("inboxes");
     $("config").close();
-    if(remove)choose(null);
-    else{renderAccounts();$("notice").textContent="已保存。下次刷新将使用新的连接设置。"}
+    if(remove){forgetSchedule(cfg.account);choose(null)}
+    else{renderAccounts();$("notice").textContent="已保存。下次刷新将使用新的连接设置。";restoreSchedule(cfg.account,false)}
   }catch(e){
     $("configError").textContent=e.code==="ROUTE_BLOCKED"?"请先关闭写信窗口，再修改账号。":why(e);
     if(e.code==="ACCOUNT_CHANGED"){accounts=await invoke("inboxes");renderAccounts();$("config").close();$("notice").textContent=why(e)}

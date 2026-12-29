@@ -52,6 +52,15 @@ impl Config {
     }
 }
 impl Backend {
+    /// Opaque UID epoch and highest cached UID, scoped to this account's INBOX.
+    pub async fn inbox_watermark(&self, account: i64) -> Result<Option<(u32, u32)>> {
+        self.0.local(move |db| db.inbox_watermark(account)).await
+    }
+    pub async fn new_unread(&self, account: i64, watermark: (u32, u32)) -> Result<u64> {
+        self.0
+            .local(move |db| db.new_unread(account, watermark))
+            .await
+    }
     /// This path never opens the credential vault or a mail connection.
     pub async fn inbox_summaries(&self) -> Result<Vec<InboxSummary>> {
         self.0.local(Store::summaries).await
