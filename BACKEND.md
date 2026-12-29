@@ -454,6 +454,15 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 - 后端 24 项单元测试、9 项回环测试、桌面 2 项单元测试通过，格式和 Clippy 通过。Windows Release 运行 --operations --layout --screenshot --post-read，连续 30 次缓存正文切换 P95 7.3 ms，整套视口模拟、截图、写信与大草稿操作后断开调试客户端，前台 12 秒专用工作集 181.88 MiB，最小化 10 秒 118.13 MiB、60 秒 22.87 MiB，恢复、重连调试端和下次读取共 112 ms。前台重负载仍超目标。
 - 单独运行 memory.py --seconds 60，无调试器、3 个合成账号、5,000 封信封、200 份缓存正文。整个进程树专用工作集前台 12 秒 98.69 MiB，最小化 10 秒 89.72 MiB、60 秒 19.74 MiB，恢复 2 秒后 53.61 MiB。两组负载不同，不作为优化前后对照。
 
+### 阶段 5 · 日常收件箱体验
+
+阶段 4 未完成的原始 HTML 隔离阅读、网易真实账号验证和重负载性能优化留待后续。继续保持文本阅读和现有连接安全限制。
+
+- [x] 第一轮支持统一收件箱和单账号按全部、未读、星标筛选。search_filtered 在 SQLite 分页之前组合筛选条件和搜索词，游标绑定账号、文件夹、搜索词和筛选项。search_local 保留原有全部邮件语义。覆盖统计仍按所选账号的全部本地缓存计算。
+- [x] 账号侧栏显示上次成功同步时间、正在同步或本次失败。失败不清空缓存，最近错误仅在本次运行中保存。
+
+验证使用临时数据库与本地模拟账号。后端 25 项单元测试和 9 项回环测试、桌面 2 项单元测试、Clippy 与 WebView2 Release 回归通过。验证同时间戳跨页、跨筛选游标拒绝、统一星标查询、未读连续两页共 100 条无重复、搜索与筛选组合、账号刷新失败保留列表。本轮未连接真实邮箱。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

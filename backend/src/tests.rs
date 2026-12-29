@@ -659,6 +659,60 @@ async fn older_and_reconnect() {
 }
 
 #[tokio::test]
+async fn filtered_pages_bind_scope_and_skip_nonmatches() {
+    let f = Temp::new();
+    let server = Server::new().await;
+    let (app, a) = server.backend(&f).await;
+    let b = save(&app.0.store, config(2));
+    for id in [a, b] {
+        let mut change = page(1, 120);
+        if let Change::Page { rows, .. } = &mut change {
+            for row in rows {
+                row.seen = row.uid % 2 == 0;
+                row.starred = row.uid % 5 == 0;
+            }
+        }
+        app.0
+            .store
+            .commit(&app.0.store.login(id).unwrap(), change, token())
+            .unwrap();
+    }
+    let first = app
+        .search_filtered(Some(a), "INBOX", "邮件", InboxFilter::Unread, None)
+        .await
+        .unwrap();
+    assert_eq!(first.messages.len(), 50);
+    assert!(first.messages.iter().all(|m| !m.seen && m.account == a));
+    assert!(matches!(
+        app.search_filtered(
+            Some(a),
+            "INBOX",
+            "邮件",
+            InboxFilter::Starred,
+            first.next.clone()
+        )
+        .await,
+        Err(Error::Invalid)
+    ));
+    let last = app
+        .search_filtered(Some(a), "INBOX", "邮件", InboxFilter::Unread, first.next)
+        .await
+        .unwrap();
+    assert_eq!(last.messages.len(), 10);
+    assert!(last.next.is_none());
+    assert!(
+        last.messages
+            .iter()
+            .all(|m| !m.seen && m.id < first.messages.last().unwrap().id)
+    );
+    let stars = app
+        .search_filtered(None, "INBOX", "", InboxFilter::Starred, None)
+        .await
+        .unwrap();
+    assert_eq!(stars.messages.len(), 48);
+    assert!(stars.messages.iter().all(|m| m.starred));
+}
+#[tokio::test]
 async fn parallel_routes_and_proxy_failure() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let f = Temp::new();

@@ -80,6 +80,7 @@ async function commitSettings(remove){
     const code=$("secret").value||null;
     $("secret").value="";
     await invoke(remove?"remove_account":"configure",remove?{account:cfg.account,version:cfg.version}:{...cfg,code});
+    syncErrors.delete(cfg.account);
     accounts=await invoke("inboxes");
     $("config").close();
     if(remove)choose(null);
@@ -119,9 +120,15 @@ function showActions(m,el,reset=true){
             if(current===el){if(adjacent)adjacent.click();else await list()}
           }else{
             [m.seen,m.starred]=result;
+            if((filter==="unread"&&m.seen)||(filter==="starred"&&!m.starred)){
+              el.remove();
+              if(!$("rows").childElementCount)await list();
+              else if(current===el)showEmpty("选择一封邮件","已更新筛选结果。");
+            }else{
             const updated=row(m);
             el.replaceWith(updated);
             if(current===el){current=updated;updated.setAttribute("aria-current","true");showActions(m,updated,false)}
+            }
           }
         }
         accounts=await invoke("inboxes");

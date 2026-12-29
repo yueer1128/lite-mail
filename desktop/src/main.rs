@@ -97,6 +97,7 @@ async fn messages(
     app: State<'_, Desktop>,
     account: Option<String>,
     term: String,
+    filter: Option<lite_mail::InboxFilter>,
     before: Option<String>,
 ) -> Reply<Page> {
     let account = account.as_deref().map(id).transpose()?;
@@ -115,7 +116,7 @@ async fn messages(
     };
     let page = app
         .backend
-        .search_local(account, "INBOX", &term, cursor)
+        .search_filtered(account, "INBOX", &term, filter.unwrap_or_default(), cursor)
         .await?;
     let next = if let Some(c) = page.next {
         let token = app.backend.new_operation().await?;

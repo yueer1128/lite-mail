@@ -24,6 +24,12 @@ nav,#scroll,article{overflow:auto;min-height:0}
 footer{padding:12px 0 12px 8px;margin-top:auto;border-top:1px solid var(--line);font-size:12px}
 input,select{padding:8px 12px;background:var(--side);width:100%;min-width:0}
 #search{margin:0 16px;width:calc(100% - 32px)}
+#filters{display:flex;gap:3px;margin:12px 16px 0;padding:3px;border-radius:8px;background:var(--side)}
+#filters button{flex:1;min-height:28px;padding:3px;font-size:13px;color:var(--muted)}
+#filters button[aria-pressed=true]{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:0 1px 3px #0001}
+#accounts button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;padding:9px 10px}
+#accounts .sync{grid-column:1/-1;color:var(--muted);font-size:12px}
+#accounts .failed{color:var(--accent)}
 #coverage{padding:12px 18px;border-bottom:1px solid var(--line)}
 #notice:not(:empty),#problem:not(:empty){padding:12px 16px;color:var(--accent);overflow-wrap:anywhere}
 .row{width:100%;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:4px 11px;text-align:left;border-radius:0;padding:10px 16px;border-bottom:1px solid var(--line);align-items:center}

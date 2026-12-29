@@ -1,11 +1,21 @@
 use super::*;
 use std::io::Write;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InboxFilter {
+    #[default]
+    All,
+    Unread,
+    Starred,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
     pub(crate) account: Option<i64>,
     pub(crate) folder: String,
     pub(crate) term: String,
+    pub(crate) filter: InboxFilter,
     pub(crate) before: (i64, i64),
 }
 #[derive(Debug)]
@@ -62,19 +72,29 @@ impl Backend {
         term: &str,
         cursor: Option<Cursor>,
     ) -> Result<Page> {
+        self.search_filtered(account, folder, term, InboxFilter::All, cursor)
+            .await
+    }
+    pub async fn search_filtered(
+        &self,
+        account: Option<i64>,
+        folder: &str,
+        term: &str,
+        filter: InboxFilter,
+        cursor: Option<Cursor>,
+    ) -> Result<Page> {
         if term.len() > 1024 || term.contains('\0') || (account.is_none() && folder != "INBOX") {
             return Err(Error::Invalid);
         }
         let folder = folder.to_owned();
         let term = term.to_owned();
-        if cursor
-            .as_ref()
-            .is_some_and(|c| c.account != account || c.folder != folder || c.term != term)
-        {
+        if cursor.as_ref().is_some_and(|c| {
+            c.account != account || c.folder != folder || c.term != term || c.filter != filter
+        }) {
             return Err(Error::Invalid);
         }
         self.0
-            .local(move |db| db.search(account, folder, term, cursor.map(|c| c.before)))
+            .local(move |db| db.search(account, folder, term, filter, cursor.map(|c| c.before)))
             .await
     }
     async fn operation(

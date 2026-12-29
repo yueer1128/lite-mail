@@ -19,6 +19,11 @@
 <section>
 <header><button id="expand" aria-label="展开侧栏" title="展开侧栏">☰</button><h1 id="scope">所有收件箱</h1><button id="refresh" disabled>↻ 刷新</button></header>
 <input type="search" id="search" placeholder="搜索本地邮件" aria-label="搜索本地邮件" maxlength="256">
+<div id="filters" role="group" aria-label="筛选本地邮件" hidden>
+<button data-filter="all" aria-pressed="true">全部</button>
+<button data-filter="unread" aria-pressed="false">未读</button>
+<button data-filter="starred" aria-pressed="false">星标</button>
+</div>
 <div id="coverage"></div>
 <div role="status" id="notice"></div>
 <div id="scroll"><div id="rows"></div><button id="more" hidden>加载更多</button></div>

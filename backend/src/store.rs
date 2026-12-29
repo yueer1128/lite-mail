@@ -260,13 +260,14 @@ impl Store {
         if account.is_none() && folder != "INBOX" {
             return Err(Error::Invalid);
         }
-        self.query(account, &folder, "", before, 50)
+        self.query(account, &folder, "", InboxFilter::All, before, 50)
     }
     pub fn search(
         &self,
         account: Option<i64>,
         folder: String,
         term: String,
+        filter: InboxFilter,
         before: Option<(i64, i64)>,
     ) -> Result<Page> {
         let (envelopes, cached_bodies) = self.lock()?.query_row(
@@ -275,13 +276,14 @@ impl Store {
             params![account, folder],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let mut messages = self.query(account, &folder, &term, before, 51)?;
+        let mut messages = self.query(account, &folder, &term, filter, before, 51)?;
         let next = if messages.len() > 50 {
             messages.pop();
             Some(Cursor {
                 account,
                 folder,
                 term,
+                filter,
                 before: (messages[49].timestamp, messages[49].id),
             })
         } else {
@@ -299,6 +301,7 @@ impl Store {
         account: Option<i64>,
         folder: &str,
         term: &str,
+        filter: InboxFilter,
         before: Option<(i64, i64)>,
         limit: u32,
     ) -> Result<Vec<Message>> {
@@ -313,11 +316,22 @@ impl Store {
             "SELECT id,account,stamp,subject,sender,seen,starred,size,b.message IS NOT NULL
              FROM messages m LEFT JOIN bodies b ON b.message=m.id
              WHERE (?1 IS NULL OR account=?1) AND folder=?2 AND (stamp,id)<(?3,?4)
+             AND (NOT ?7 OR seen=0) AND (NOT ?8 OR starred=1)
              AND (?5='%%' OR subject LIKE ?5 ESCAPE '!' OR sender LIKE ?5 ESCAPE '!' OR b.plain LIKE ?5 ESCAPE '!')
              ORDER BY stamp DESC,id DESC LIMIT ?6")?;
         let (stamp, id) = before.unwrap_or((i64::MAX, i64::MAX));
-        Ok(
-            q.query_map(params![account, folder, stamp, id, pattern, limit], |r| {
+        Ok(q.query_map(
+            params![
+                account,
+                folder,
+                stamp,
+                id,
+                pattern,
+                limit,
+                filter == InboxFilter::Unread,
+                filter == InboxFilter::Starred
+            ],
+            |r| {
                 Ok(Message {
                     id: r.get(0)?,
                     account: r.get(1)?,
@@ -329,9 +343,9 @@ impl Store {
                     size: r.get(7)?,
                     cached: r.get(8)?,
                 })
-            })?
-            .collect::<rusqlite::Result<_>>()?,
-        )
+            },
+        )?
+        .collect::<rusqlite::Result<_>>()?)
     }
     pub fn parts(&self, id: i64) -> Result<Option<Vec<Attachment>>> {
         let db = self.lock()?;

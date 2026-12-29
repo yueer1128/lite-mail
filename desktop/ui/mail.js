@@ -6,6 +6,8 @@ const article = document.querySelector("article");
 const system = matchMedia("(prefers-color-scheme:dark)");
 let theme = 0, accounts = [], account = null, current = null, next = null;
 let generation = 0, reading = 0, timer, busy = false;
+let filter="all";
+const syncing=new Set(),syncErrors=new Map();
 const address = id => accounts.find(a => a.account_id === id)?.address || "";
 const fmt = seconds => new Date(seconds * 1000).toLocaleString("zh-CN",{dateStyle:"short",timeStyle:"short"});
 const why = error => error?.message || "操作未完成，请重试。";
@@ -41,7 +43,12 @@ function renderAccounts(){
     const button=node("button","","");
     button.append(node("span","crop",a.address));
     if(a.unread!==null)button.append(node("small","",a.unread));
-    button.title=a.address+" · "+a.route+" · "+(a.last_refresh===null?"尚未同步":"本地未读 "+a.unread+" · 上次同步 "+fmt(a.last_refresh));
+    const failure=syncErrors.get(a.account_id);
+    const last=a.last_refresh===null?"尚未同步":"上次同步 "+fmt(a.last_refresh);
+    const route=({direct:"直连",socks5:"SOCKS5",http_connect:"HTTP 代理"})[a.route]||a.route;
+    const status=syncing.has(a.account_id)?"正在同步…":failure?"同步失败 · "+failure:last;
+    button.append(node("span","sync crop"+(failure?" failed":""),status));
+    button.title=[a.address,route,last,failure].filter(Boolean).join(" · ");
     button.setAttribute("aria-pressed",String(account===a.account_id));
     button.onclick=()=>choose(a.account_id);
     $("accounts").append(button);
@@ -49,11 +56,23 @@ function renderAccounts(){
   $("scope").textContent=address(account)||"所有收件箱";
   $("refresh").disabled=busy||!accounts.length;
   $("search").disabled=!accounts.length;
+  $("filters").hidden=!accounts.length;
   for(const key of ["settings","write","drafts"])$(key).disabled=!accounts.length;
 }
+function setFilter(value){
+  filter=value;
+  for(const button of $("filters").children)button.setAttribute("aria-pressed",String(button.dataset.filter===value));
+}
+for(const button of $("filters").children)button.onclick=()=>{
+  if(filter===button.dataset.filter)return;
+  clearTimeout(timer);
+  setFilter(button.dataset.filter);
+  list();
+};
 function choose(id){
   clearTimeout(timer);
   account=id;
+  setFilter("all");
   $("search").value="";
   $("notice").textContent="";
   renderAccounts();
@@ -86,7 +105,7 @@ async function list(append=false){
     return;
   }
   try{
-    const page=await invoke("messages",{account,term,before:next});
+    const page=await invoke("messages",{account,term,filter,before:next});
     if(seq!==generation)return;
     $("coverage").textContent=(term?"仅搜索本地缓存 · ":"本地 ")+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
     const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
@@ -95,8 +114,9 @@ async function list(append=false){
     $("more").hidden=!next;
     if(!$("rows").childElementCount){
       const synced=accounts.filter(a=>!account||a.account_id===account).every(a=>a.last_refresh!==null);
-      showEmpty(term?"未找到匹配邮件":synced?"收件箱为空":"尚无本地缓存",
-        term?"仅搜索本地发件人、主题和已缓存正文。":"点击刷新可联网同步收件箱。");
+      const empty={unread:"暂无未读邮件",starred:"暂无星标邮件"}[filter];
+      showEmpty(term?"未找到匹配邮件":!synced?"尚无本地缓存":empty||"收件箱为空",
+        term?"仅搜索当前筛选范围内的本地发件人、主题和已缓存正文。":"点击刷新可联网同步收件箱。");
     }
   }catch(e){if(seq===generation)$("notice").textContent=why(e)}
 }
@@ -157,11 +177,14 @@ async function sync(ids){
   $("refresh").disabled=true;
   $("add").disabled=true;
   $("notice").textContent="正在同步收件箱…";
+  for(const id of ids){syncErrors.delete(id);syncing.add(id)}
+  renderAccounts();
   try{
     const failures=[];
     await Promise.all(ids.map(async id=>{
       try{await invoke("refresh",{account:id})}
-      catch(e){failures.push(address(id)+" · "+why(e))}
+      catch(e){syncErrors.set(id,why(e));failures.push(address(id)+" · "+why(e))}
+      finally{syncing.delete(id);renderAccounts()}
     }));
     accounts=await invoke("inboxes");
     $("notice").textContent=failures.join(" / ");
