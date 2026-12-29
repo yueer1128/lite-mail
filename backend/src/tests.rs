@@ -2390,3 +2390,88 @@ async fn switch_sender_preserves_attachments_and_rejects_stale_keys() {
         Err(Error::AccountChanged)
     );
 }
+
+#[test]
+#[ignore = "100k synthetic envelopes, repeated paging and restart measurement"]
+fn large_mailbox_soak() {
+    let temp = Temp::new();
+    let db = temp.db();
+    let start = Instant::now();
+    for i in 1..=4 {
+        let login = db.login(save(&db, config(i))).unwrap();
+        db.commit(&login, page(1, 25_000), token()).unwrap();
+        for mid in (1..=25_000).step_by(100) {
+            db.commit(
+                &login,
+                Change::Content(
+                    (i - 1) * 25_000 + mid,
+                    Some(format!("本地压力测试 {i} {mid} {}", "x".repeat(2048))),
+                    vec![],
+                    ThreadHeaders::default(),
+                    vec![],
+                ),
+                token(),
+            )
+            .unwrap();
+        }
+    }
+    eprintln!(
+        "seed_ms={} bytes={}",
+        start.elapsed().as_millis(),
+        temp.0.metadata().unwrap().len()
+    );
+    drop(db);
+    let cycles = std::env::var("LITE_MAIL_SOAK_CYCLES")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(5)
+        .clamp(1, 1000);
+    for cycle in 0..cycles {
+        let db = temp.db();
+        let mut before = None;
+        let mut elapsed = Vec::new();
+        let mut last = i64::MAX;
+        for _ in 0..100 {
+            let t = Instant::now();
+            let page = db
+                .search(
+                    None,
+                    "INBOX".into(),
+                    String::new(),
+                    InboxFilter::All,
+                    before,
+                )
+                .unwrap();
+            elapsed.push(t.elapsed().as_micros());
+            assert_eq!(
+                (page.envelopes, page.cached_bodies, page.messages.len()),
+                (100_000, 1000, 50)
+            );
+            for row in page.messages {
+                assert!(row.id < last);
+                last = row.id;
+            }
+            before = Some(page.next.unwrap().before);
+        }
+        let cold = elapsed[0];
+        elapsed.sort_unstable();
+        let start = Instant::now();
+        let hits = db
+            .search(
+                Some(1),
+                "INBOX".into(),
+                "body:压力测试".into(),
+                InboxFilter::All,
+                None,
+            )
+            .unwrap();
+        assert_eq!(hits.messages.len(), 50);
+        assert!(hits.messages.iter().all(|m| m.account == 1));
+        eprintln!(
+            "cycle={cycle} cold_us={cold} median_us={} p95_us={} fts_us={}",
+            elapsed[49],
+            elapsed[94],
+            start.elapsed().as_micros()
+        );
+    }
+}

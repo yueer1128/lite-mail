@@ -6,7 +6,16 @@ mod protection;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Mutex;
 
+struct Coverage {
+    changes: u64,
+    external: i64,
+    account: Option<i64>,
+    folder: String,
+    counts: (u64, u64),
+}
+
 pub(crate) struct Store {
+    coverage: Mutex<Option<Coverage>>,
     db: Mutex<Connection>,
     vault: Box<dyn Vault>,
 }
@@ -159,6 +168,7 @@ impl Store {
         )?;
         tx.commit()?;
         let store = Self {
+            coverage: Mutex::new(None),
             db: Mutex::new(db),
             vault,
         };
@@ -626,6 +636,40 @@ impl Store {
         }
         self.query(account, &folder, "", InboxFilter::All, before, 50)
     }
+    // Only retain the latest scope. SQLite counts all writes on this handle,
+    // while data_version covers commits made by another connection.
+    fn coverage(&self, account: Option<i64>, folder: &str) -> Result<(u64, u64)> {
+        let db = self.lock()?;
+        let mut previous = self.coverage.lock().map_err(|_| Error::Storage)?;
+        let changes = db.total_changes();
+        let external = db
+            .prepare_cached("PRAGMA data_version")?
+            .query_row([], |r| r.get::<_, i64>(0))?;
+        if let Some(c) = previous.as_ref()
+            && (changes, external, account) == (c.changes, c.external, c.account)
+            && c.folder == folder
+        {
+            return Ok(c.counts);
+        }
+        let scope = if account.is_some() {
+            "account=?1"
+        } else {
+            "?1 IS NULL"
+        };
+        let counts = db
+            .prepare_cached(&format!(
+            "SELECT count(*),count(b.message) FROM messages m LEFT JOIN bodies b ON b.message=m.id
+             WHERE {scope} AND folder=?2"))?
+            .query_row(params![account, folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        *previous = Some(Coverage {
+            changes,
+            external,
+            account,
+            folder: folder.into(),
+            counts,
+        });
+        Ok(counts)
+    }
     pub fn search(
         &self,
         account: Option<i64>,
@@ -634,17 +678,7 @@ impl Store {
         filter: InboxFilter,
         before: Option<(i64, i64)>,
     ) -> Result<Page> {
-        let scope = if account.is_some() {
-            "account=?1"
-        } else {
-            "?1 IS NULL"
-        };
-        let (envelopes, cached_bodies) = self
-            .lock()?
-            .prepare_cached(&format!(
-            "SELECT count(*),count(b.message) FROM messages m LEFT JOIN bodies b ON b.message=m.id
-             WHERE {scope} AND folder=?2"))?
-            .query_row(params![account, folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (envelopes, cached_bodies) = self.coverage(account, &folder)?;
         let mut messages = self.query(account, &folder, &term, filter, before, 51)?;
         let next = if messages.len() > 50 {
             messages.pop();
@@ -931,6 +965,10 @@ impl Store {
         if Self::config(&tx, id)?.1 != login.version {
             return Err(Error::Stale);
         }
+        let refresh_flags = matches!(
+            &change,
+            Change::Page { .. } | Change::Batch(_) | Change::Flags(..)
+        );
         match change {
             Change::Folder(edit) => match edit {
                 FolderEdit::Create(n) => {
@@ -1133,7 +1171,9 @@ impl Store {
                 }
             }
         }
-        Self::overlay_pending(&tx, id)?;
+        if refresh_flags {
+            Self::overlay_pending(&tx, id)?;
+        }
         let stopped = cancel.borrow();
         if *stopped {
             return Err(Error::Cancelled);

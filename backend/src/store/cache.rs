@@ -9,6 +9,10 @@ impl Store {
             )
             .optional()?;
         let Some(mib) = cap else { return Ok(0) };
+        let bytes:u64=db.query_row("SELECT coalesce(sum(u.bytes),0) FROM body_usage u JOIN messages m ON m.id=u.message WHERE m.account=?",[account],|r|r.get(0))?;
+        if bytes <= mib * 1024 * 1024 {
+            return Ok(0);
+        }
         Ok(db.execute(
             "WITH ranked AS MATERIALIZED (
               SELECT u.message,sum(u.bytes) OVER(ORDER BY u.seq DESC) AS total

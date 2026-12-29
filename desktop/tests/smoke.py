@@ -688,7 +688,15 @@ def run(folder,empty=False,recovery=False):
             events.clear()
             processes=[app]+app.children(recursive=True)
             for p in processes:p.cpu_percent()
-            time.sleep(300)
+            duration=max(1,min(86400,int(os.environ.get('LITE_MAIL_IDLE_SECONDS','300'))))
+            deadline=time.monotonic()+duration
+            while time.monotonic()<deadline:
+                time.sleep(max(0,min(60,deadline-time.monotonic())))
+                if proc.poll() is not None:
+                    raise RuntimeError(f'unexpected exit {proc.returncode}')
+                live=[app]+app.children(recursive=True)
+                print('idle elapsed s',round(duration+time.monotonic()-deadline),'processes',len(live),
+                      'rss bytes',sum(p.memory_info().rss for p in live if p.is_running()),flush=True)
             js('0')
             active=[p for p in processes if p.is_running()]
             print('idle processes',len(active),'rss bytes',sum(p.memory_info().rss for p in active),

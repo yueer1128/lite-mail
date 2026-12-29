@@ -628,6 +628,10 @@ IMAP 使用 993，Gmail 发信使用 465。Outlook 发信和连接测试共用 5
 
 数据库版本 14 通过当前用户的 Windows DPAPI 保护草稿内容、草稿附件数据和 SMTP 原始快照，升级在事务内逐条处理。旧客户端无法打开升级后的数据库。复制数据库到其他用户环境可能无法解密。邮件元数据、文件名、收件正文及全文索引仍为明文，未承诺清除历史残留。按账号可设 64、256、1024 或 4096 MiB 的正文与排版预算，默认不限。应用上限和新增缓存时按写入顺序淘汰，不计索引、附件描述、草稿和发信快照。待统一测试。
 
+### 阶段 29 · 大邮箱分页与稳定性测量准备
+
+连续翻页仅保留最近范围的总邮件数和缓存数，同连接写入及外部提交使统计失效。未超出预算时跳过缓存淘汰排序。新增 large_mailbox_soak，使用临时数据库、四个合成账号、十万封信封和一千封缓存正文，逐轮重开并测量分页和全文检索。LITE_MAIL_SOAK_CYCLES 默认 5 轮。桌面 --idle 支持 LITE_MAIL_IDLE_SECONDS，默认 300 秒。按统一验收安排未运行压力或长稳测试，无性能达标结论。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)
