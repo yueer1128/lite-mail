@@ -12,3 +12,14 @@ footer{padding:12px 0}
 #status{margin-right:auto}#send{min-width:100px}
 
 #switch{width:172px;font-size:13px;margin:0}#fields label{grid-template-columns:68px minmax(0,1fr) auto}
+#fields{min-height:0;overflow:auto}
+#attachments button,#status{overflow-wrap:anywhere;max-width:100%}
+#status{min-width:0;max-height:3em;overflow:auto}
+#close{flex-shrink:0}
+@media(max-height:540px){
+  header{height:44px}
+  #fields label{min-height:36px}
+  input,#from{padding:5px}
+  footer{padding:6px 0}
+  textarea{min-height:70px}
+}

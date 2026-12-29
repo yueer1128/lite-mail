@@ -118,6 +118,7 @@ async function openBody(m,el,download=false){
   document.body.classList.add("reading");
   $("empty").hidden=true;
   article.hidden=false;
+  if(document.body.classList.contains("single"))$("back").focus();
   article.scrollTop=0;
   $("subject").textContent=m.subject||"无主题";
   $("author").textContent=m.sender||"未知发件人";
@@ -167,7 +168,11 @@ async function sync(ids){
 }
 $("refresh").onclick=()=>sync(account?[account]:accounts.map(a=>a.account_id));
 $("more").onclick=()=>list(true);
-$("back").onclick=()=>{reading++;document.body.classList.remove("reading")};
+$("back").onclick=()=>{
+  reading++;
+  document.body.classList.remove("reading");
+  current?.focus({preventScroll:true});
+};
 $("all").onclick=()=>choose(null);
 $("search").oninput=e=>{
   clearTimeout(timer);

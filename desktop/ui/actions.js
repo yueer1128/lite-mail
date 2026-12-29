@@ -188,7 +188,13 @@ document.addEventListener("keydown",e=>{
   if(e.isComposing||composing||e.keyCode===229||document.querySelector("dialog[open]"))return;
   if(e.ctrlKey&&["f","n"].includes(e.key.toLowerCase())){
     e.preventDefault();
-    if(e.key.toLowerCase()==="n")$("write").click();else $("search").focus();
+    if(e.key.toLowerCase()==="n")$("write").click();
+    else{
+      if(document.body.matches(".single.reading"))$("back").click();
+      $("search").focus();
+    }
+  }else if(e.key==="Escape"&&document.body.matches(".single.reading")){
+    e.preventDefault();$("back").click();
   }else if(e.key==="Escape"&&$("search").value){
     e.preventDefault();clearTimeout(timer);$("search").value="";list();
   }

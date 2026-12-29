@@ -91,6 +91,84 @@ def run(folder,empty=False,recovery=False):
                 if time.monotonic()>deadline:
                     raise RuntimeError(js('document.body.innerText.slice(-250)'))
                 time.sleep(.02)
+        def layout_check(editor=False):
+            def visible(*ids):
+                for key in ids:
+                    assert js("""(()=>{
+                      const b=document.getElementById('%s'),r=b.getBoundingClientRect();
+                      return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 &&
+                        r.bottom<=innerHeight && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                    })()""" % key),(width,height,scale,key)
+            def viewport(w,h,dpr):
+                call('Emulation.setDeviceMetricsOverride',width=w,height=h,deviceScaleFactor=dpr,mobile=False)
+                js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
+                assert js("document.documentElement.scrollWidth<=innerWidth")
+            for width,height in [(1280,800),(1440,900)]:
+                for scale in [1,1.25,1.5]:
+                    viewport(round(width/scale),round(height/scale),scale)
+                    if editor:
+                        visible('send','close','attach','save')
+                        continue
+                    if js("document.body.classList.contains('collapsed')"):
+                        visible('expand')
+                        js("$('expand').click()")
+                    if js("document.body.matches('.single.reading')"):
+                        js("$('back').click()")
+                    visible('settings','write','add','refresh')
+                    js("$('add').click()")
+                    visible('cancel','save')
+                    js("$('cancel').click();$('settings').click()")
+                    visible('apply','probe','dismiss')
+                    js("$('mode').value='socks5';$('mode').dispatchEvent(new Event('change'))")
+                    visible('apply','probe','dismiss')
+                    js("$('mode').value='direct';$('mode').dispatchEvent(new Event('change'));$('dismiss').click()")
+                    js("document.querySelector('.row').click()")
+                    for mode in ['light','dark']:
+                        js("document.documentElement.dataset.theme='%s'" % mode)
+                        visible('starred','reply','trash','seen')
+            if editor:
+                viewport(570,450,1)
+                js("""$('attachments').append(document.createElement('button'));
+                      $('attachments').firstChild.textContent='文件'.repeat(100)+'.pdf'""")
+                js("$('extra').click()")
+                visible('send','close','attach')
+                assert js("$('attachments').scrollWidth===$('attachments').clientWidth")
+                js("$('extra').click();$('attachments').replaceChildren()")
+            else:
+                viewport(1280,800,1)
+                call('Emulation.setEmulatedMedia',features=[dict(name='prefers-reduced-motion',value='reduce')])
+                assert js("getComputedStyle($('refresh')).transitionDuration==='0s'")
+                call('Emulation.setEmulatedMedia',features=[])
+                for event,x,buttons in [('mousePressed',230,1),('mouseMoved',270,1),('mouseReleased',270,0)]:
+                    call('Input.dispatchMouseEvent',type=event,x=x,y=200,button='left',buttons=buttons,clickCount=1)
+                wait("$('sidebar').offsetWidth===270")
+                js("$('sideGrip').dispatchEvent(new MouseEvent('dblclick'))")
+                assert js("$('sidebar').offsetWidth===230")
+                assert js("""(()=>{
+                  const el=row({id:'test',sender:'sender'.repeat(40)+'@example.test',subject:'',timestamp_s:0});
+                  $('rows').append(el);
+                  const ok=el.scrollWidth===el.clientWidth && el.querySelector('.headline').textContent==='无主题';
+                  el.remove();
+                  return ok;
+                })()""")
+                js("""applyTheme();$('listGrip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))""")
+                assert js("document.querySelector('section').offsetWidth===390")
+                viewport(720,500,1)
+                visible('back')
+                js("$('back').click()")
+                visible('search','expand')
+                js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))")
+                assert js("document.activeElement.dataset.mid==='4999'")
+                js("document.activeElement.click()")
+                wait("$('text').textContent.startsWith('正文 4999')")
+                visible('back','trash')
+                viewport(1280,800,1)
+                assert js("document.querySelector('section').offsetWidth===390")
+                js("$('listGrip').dispatchEvent(new MouseEvent('dblclick'));document.querySelector('.row').click()")
+                wait("$('text').textContent.startsWith('<img')")
+                assert js("document.querySelector('section').offsetWidth===380")
+            call('Emulation.clearDeviceMetricsOverride')
+            print('layout matrix passed', 'editor' if editor else 'mailbox',flush=True)
         wait('document.body?.dataset.ready')
         print('ready ms',round((time.monotonic()-start)*1000),flush=True)
         if recovery:
@@ -128,6 +206,8 @@ def run(folder,empty=False,recovery=False):
         print('preview requests',events,flush=True)
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
         assert events==['http://ipc.localhost/body']
+        if '--layout' in sys.argv:
+            layout_check()
         assert js("window.__TAURI__.core.invoke('plugin:window|close').then(()=>false,()=>true)")
         assert js("window.__TAURI__.core.invoke('submit_draft').then(()=>false,()=>true)")
         js("document.querySelector('#more').click()")
@@ -245,6 +325,8 @@ def run(folder,empty=False,recovery=False):
             ws=editor_socket()
             wait("document.body?.dataset.ready")
             assert js("document.querySelector('#from').textContent==='team1@example.test'")
+            if '--layout' in sys.argv:
+                layout_check(editor=True)
             if '--screenshot' in sys.argv:
                 (root/'.local/editor.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
             assert js("window.__TAURI__.core.invoke('inboxes').then(()=>false,()=>true)")

@@ -3,24 +3,26 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lite Mail</title><link rel="stylesheet" href="mail.css"><script defer src="mail.js"></script>
-<script defer src="actions.js"></script>
+<script defer src="actions.js"></script><script defer src="layout.js"></script>
 </head>
-<body>
-<aside>
-<header><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#e84f45"/><rect x="5" y="8" width="22" height="16" rx="2" fill="white"/><path d="M4 9L16 18L28 9" fill="none" stroke="#e84f45" stroke-width="2"/></svg>Lite Mail</header>
+<body class="mailbox">
+<aside id="sidebar">
+<header><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#e84f45"/><rect x="5" y="8" width="22" height="16" rx="2" fill="white"/><path d="M4 9L16 18L28 9" fill="none" stroke="#e84f45" stroke-width="2"/></svg>Lite Mail<button id="collapse" aria-label="收起侧栏" title="收起侧栏">‹</button></header>
 <button class="primary" id="write" disabled>✎　写邮件</button>
 <button id="all" aria-pressed="true"><svg viewBox="0 0 24 24" width="18" aria-hidden="true"><path d="M3 13L7 5H17L21 13V19H3Z M3 13H9L10 15H14L15 13H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>所有收件箱</button>
 <button id="drafts" disabled>草稿与发送记录</button>
 <div class="label">邮箱账号<button id="add" title="添加 QQ 邮箱" aria-label="添加 QQ 邮箱">＋</button></div>
 <nav id="accounts"></nav>
 <footer><button id="settings" disabled>账号设置</button><button id="theme" title="切换主题">跟随系统</button></footer>
+<div class="divider" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击重置"></div>
 </aside>
 <section>
-<header><h1 id="scope">所有收件箱</h1><button id="refresh" disabled>↻ 刷新</button></header>
+<header><button id="expand" aria-label="展开侧栏" title="展开侧栏">☰</button><h1 id="scope">所有收件箱</h1><button id="refresh" disabled>↻ 刷新</button></header>
 <input type="search" id="search" placeholder="搜索本地邮件" aria-label="搜索本地邮件" maxlength="256">
 <div id="coverage"></div>
 <div role="status" id="notice"></div>
 <div id="scroll"><div id="rows"></div><button id="more" hidden>加载更多</button></div>
+<div class="divider" id="listGrip" role="separator" aria-orientation="vertical" aria-label="邮件列表宽度" tabindex="0" title="拖动调整邮件列表宽度，双击重置"></div>
 </section>
 <main>
 <header><button id="back">‹ 返回列表</button><div id="tools" hidden>

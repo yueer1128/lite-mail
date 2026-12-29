@@ -438,6 +438,14 @@ Windows x64 GNU。后端 20 项默认单元测试、9 项回环测试，桌面 2
 
 建议在 Rust 工作区执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace`。存在互斥的候选后端时分开测试，不用全特性构建替代实际发行配置。
 
+#### 阶段 4 第三轮 · QQ 阅读与窗口适配
+
+用户已在本机添加 QQ 邮箱并确认点击邮件后可正常显示正文。此项覆盖用户侧 IMAP 登录、收件箱列表与正文读取。没有读取用户私信进行自动测试。真实 SMTP 提交、代理收信、附件保存、服务器标志和删除同步仍未验证。HTML 渲染保持关闭。
+
+Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两种分辨率与三档缩放，覆盖浅色与深色收件箱、添加、账号与代理配置、独立写信窗口的关键按钮。分栏拖动、键盘调宽、复位、窄窗返回和方向键切换焦点通过。尚未完成系统 DPI 和独立网络审计。
+
+--operations --post-read 使用 3 个合成账号、5,000 封信封、200 份缓存正文。窗口就绪 640 ms，30 次缓存正文切换 P95 11 ms。操作与草稿测试后断开调试客户端，进程树专用工作集显示 12 秒为 161.17 MiB，最小化 10 秒为 120.43 MiB，60 秒为 21.95 MiB。恢复、重新连接调试端和下次读取共 213 ms。前台仍超过 150 MiB，本轮未复测空闲五分钟的 CPU 与出站流量。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)
