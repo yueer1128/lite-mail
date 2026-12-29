@@ -143,7 +143,6 @@ controls();
 (async()=>{
   try{
     const data=await invoke("editor_data");
-    document.documentElement.dataset.theme=data.dark?"dark":"light";
     identities(data);
     for(const id of inputs)$(id).value=Array.isArray(data[id])?data[id].join(", "):data[id];
     $("copy").hidden=!(data.cc.length||data.bcc.length);

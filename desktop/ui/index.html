@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lite Mail</title><link rel="stylesheet" href="mail.css"><script defer src="mail.js"></script>
+<title>Lite Mail</title><link rel="stylesheet" href="mail.css"><script src="theme.js"></script><script defer src="mail.js"></script>
 <script defer src="actions.js"></script><script defer src="layout.js"></script><script defer src="automatic.js"></script>
 </head>
 <body class="mailbox">
@@ -15,7 +15,7 @@
 <div class="label">邮箱账号<button id="add" title="添加邮箱" aria-label="添加邮箱">＋</button></div>
 <nav id="accounts"></nav>
 <button id="automatic" disabled>自动收信</button>
-<footer><button id="settings" disabled>账号设置</button><button id="theme" title="切换主题">跟随系统</button></footer>
+<footer><button id="settings" disabled>账号设置</button><button id="appearance">外观</button></footer>
 <div class="divider" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击重置"></div>
 </aside>
 <section>
@@ -57,6 +57,22 @@
 <div id="problem" role="alert"></div>
 <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="save">保存并同步</button></div>
 </form>
+</dialog>
+<dialog id="appearanceDialog" aria-labelledby="appearanceTitle">
+<h2 id="appearanceTitle">外观</h2>
+<fieldset><legend>主题</legend>
+<label><input type="radio" name="theme" value="system">跟随系统</label>
+<label><input type="radio" name="theme" value="light">浅色</label>
+<label><input type="radio" name="theme" value="dark">深色</label>
+</fieldset>
+<fieldset><legend>邮件列表密度</legend>
+<label><input type="radio" name="density" value="compact">紧凑</label>
+<label><input type="radio" name="density" value="standard">标准</label>
+<label><input type="radio" name="density" value="relaxed">宽松</label>
+</fieldset>
+<p>更改即时保存。恢复默认布局会重置侧栏、列表宽度和密度，保留主题和摘要设置。</p>
+<div id="appearanceStatus" role="status"></div>
+<div class="actions"><button id="resetLayout">恢复默认布局</button><button class="primary" id="appearanceDone">完成</button></div>
 </dialog>
 <dialog id="fileDialog">
 <h2>附件中心</h2>

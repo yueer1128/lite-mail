@@ -3,8 +3,7 @@ const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__.core.invoke;
 const dialog = document.querySelector("dialog"), form = document.querySelector("form");
 const article = document.querySelector("article");
-const system = matchMedia("(prefers-color-scheme:dark)");
-let theme = 0, accounts = [], account = null, current = null, next = null;
+let accounts = [], account = null, current = null, next = null;
 let generation = 0, reading = 0, timer, busy = false;
 let filter="all";
 let selecting=false,batchRunning=false;
@@ -46,13 +45,6 @@ function node(tag, cls, text) {
   el.textContent = text;
   return el;
 }
-function applyTheme(){
-  document.documentElement.dataset.theme = theme === 2 || (!theme && system.matches) ? "dark" : "light";
-  $("theme").textContent = ["跟随系统","浅色模式","深色模式"][theme];
-}
-$("theme").onclick = () => {theme=(theme+1)%3; applyTheme()};
-system.onchange=applyTheme;
-applyTheme();
 function showEmpty(title, guide){
   current=null;
   $("tools").hidden=true;

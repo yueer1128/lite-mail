@@ -117,6 +117,10 @@ def run(folder,empty=False,recovery=False):
                     if js("document.body.matches('.single.reading')"):
                         js("$('back').click()")
                     visible('settings','write','add','refresh')
+                    visible('appearance')
+                    js("$('appearance').click()")
+                    visible('resetLayout','appearanceDone')
+                    js("$('appearanceDone').click()")
                     js("$('add').click()")
                     visible('cancel','save')
                     js("$('cancel').click();$('settings').click()")
@@ -166,7 +170,7 @@ def run(folder,empty=False,recovery=False):
                 visible('back','archive','trash')
                 viewport(1280,800,1)
                 assert js("document.querySelector('section').offsetWidth===390")
-                js("$('listGrip').dispatchEvent(new MouseEvent('dblclick'));document.querySelector('.row').click()")
+                js("$('appearance').click();$('resetLayout').click();$('appearanceDone').click();document.querySelector('.row').click()")
                 wait("$('text').textContent.startsWith('<img')")
                 assert js("document.querySelector('section').offsetWidth===380")
             call('Emulation.clearDeviceMetricsOverride')
@@ -174,6 +178,7 @@ def run(folder,empty=False,recovery=False):
         wait('document.body?.dataset.ready')
         print('ready ms',round((time.monotonic()-start)*1000),flush=True)
         if recovery:
+            assert js("themePreference()==='dark' && document.documentElement.dataset.theme==='dark' && document.body.dataset.density==='compact'")
             js("document.querySelector('#drafts').click()")
             wait("document.querySelector('#entries').textContent.includes('可能已发送')")
             js("document.querySelector('#entries button').click()")
@@ -214,6 +219,32 @@ def run(folder,empty=False,recovery=False):
         print('preview requests',events,flush=True)
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
         assert events==['http://ipc.localhost/body']
+        events.clear()
+        height=js("current.offsetHeight")
+        js("""$('appearance').click();
+              document.querySelector('input[value=dark]').click();
+              document.querySelector('input[value=compact]').click()""")
+        assert js("document.documentElement.dataset.theme==='dark' && current.dataset.mid==='5000'")
+        assert js("current.offsetHeight")<height
+        js("document.querySelector('input[value=relaxed]').click()")
+        assert js("current.offsetHeight")>height
+        js("$('resetLayout').click()")
+        assert js("current.offsetHeight")==height
+        assert js("themePreference()==='dark' && $('text').textContent.startsWith('<img')")
+        js("""(()=>{
+          const save=Storage.prototype.setItem;
+          try{
+            Storage.prototype.setItem=()=>{throw new Error('storage unavailable')};
+            document.querySelector('input[value=light]').click();
+            document.querySelector('input[value=compact]').click();
+          }finally{Storage.prototype.setItem=save}
+        })()""")
+        assert js("""$('appearanceStatus').textContent.includes('无法保存') &&
+          document.querySelector('input[value=dark]').checked && document.documentElement.dataset.theme==='dark' &&
+          document.querySelector('input[value=standard]').checked && document.body.dataset.density==='standard'""")
+        js("document.querySelector('input[value=system]').click();$('appearanceDone').click()")
+        assert not events,events
+        print('appearance, density, reset and reading preservation passed',flush=True)
         assert js("!document.querySelector('.snippet') && $('snippets').getAttribute('aria-pressed')==='false'")
         events.clear()
         js("$('snippets').click()")
@@ -258,6 +289,10 @@ def run(folder,empty=False,recovery=False):
         events.clear()
         js("""$('selectMode').click();$('pickPage').click();$('rows').lastElementChild.click()""")
         assert js("pickedRows().length===50 && !$('applyBatch').disabled && !current")
+        js("""$('scroll').scrollTop=$('rows').firstChild.offsetHeight*12;
+              $('appearance').click();document.querySelector('input[value=compact]').click()""")
+        assert js("pickedRows().length===50 && Math.abs($('scroll').scrollTop/$('rows').firstChild.offsetHeight-12)<0.1")
+        js("document.querySelector('input[value=standard]').click();$('appearanceDone').click();$('scroll').scrollTop=0")
         js("$('clearPicks').click()")
         assert js("!pickedRows().length && $('applyBatch').disabled")
         js("""$('rows').children[0].click();$('rows').children[1].click();
@@ -285,7 +320,7 @@ def run(folder,empty=False,recovery=False):
               }
               return req;
             };
-            document.querySelector('#theme').click();
+            $('appearance').click();document.querySelector('input[value=light]').click();$('appearanceDone').click();
             document.querySelectorAll('.row')[2].click();
             document.querySelectorAll('.row')[1].click()""")
         wait("document.querySelector('#text').textContent.startsWith('正文 4999')")
@@ -427,18 +462,26 @@ def run(folder,empty=False,recovery=False):
             events.clear()
             js("$('archive').click()")
             assert js("$('question').textContent.includes('归档') && $('warning').textContent.includes('@example.test')")
-            js("$('no').click()")
-            wait("!$('confirm').open")
+            # close() hides the dialog synchronously, but ask() resolves on the later close event.
+            def answer_move(button):
+                js("""new Promise(resolve=>{
+                  $('confirm').addEventListener('close',()=>resolve(true),{once:true});
+                  $('%s').click();
+                })""" % button)
+            answer_move('no')
             assert not any(url.endswith('/change_message') for url in events)
             before=js("current.dataset.mid")
-            js("$('archive').click();$('yes').click()")
+            js("$('archive').click()")
+            answer_move('yes')
             wait("!$('archive').disabled && $('actionError').textContent.length>0 && !$('confirm').open")
             assert events.count('http://ipc.localhost/change_message')==1,events
             assert js("current.dataset.mid")==before and js("$('rows').childElementCount===50")
-            js("document.querySelector('#trash').click();document.querySelector('#yes').click()")
+            js("$('trash').click()")
+            answer_move('yes')
             wait("document.querySelector('#actionError').textContent.length>0")
             assert js("document.querySelectorAll('.row').length===50")
-            js("document.querySelector('#trash').click();document.querySelector('#no').click()")
+            js("$('trash').click()")
+            answer_move('no')
             assert js("document.querySelectorAll('.row').length===50")
             js("document.querySelector('#write').click();document.querySelector('#senders button').click()")
             ws=editor_socket()
@@ -457,6 +500,13 @@ def run(folder,empty=False,recovery=False):
                 document.querySelector('#text').value='仅用于本机测试';
                 document.querySelector('#text').dispatchEvent(new InputEvent('input'))""")
             wait("document.querySelector('#status').textContent.startsWith('已保存')")
+            editor_ws=ws
+            ws=main_socket
+            js("""$('appearance').click();document.querySelector('input[value=dark]').click();
+                  document.querySelector('input[value=compact]').click();$('appearanceDone').click()""")
+            ws=editor_ws
+            wait("document.documentElement.dataset.theme==='dark'")
+            assert js("$('text').value==='仅用于本机测试' && $('subject').value==='离线测试'")
             js("""document.querySelector('#switch').selectedIndex=1;
                 document.querySelector('#switch').dispatchEvent(new Event('change'))""")
             wait("document.querySelector('#decision').open")

@@ -183,7 +183,7 @@ function showFiles(m,files){
 }
 async function launch(id,kind,message=null,revision=null){
   try{
-    await invoke("compose",{start:{...versioned(id),kind,message,revision,dark:document.documentElement.dataset.theme==="dark"}});
+    await invoke("compose",{start:{...versioned(id),kind,message,revision}});
   }catch(e){$("notice").textContent=e.code==="ROUTE_BLOCKED"?"请先处理已打开的写信窗口。":why(e)}
 }
 $("write").onclick=()=>{

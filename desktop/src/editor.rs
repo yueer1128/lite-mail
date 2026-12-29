@@ -13,7 +13,6 @@ pub struct Editor {
     key: Option<DraftKey>,
     operation: Option<String>,
     locked: bool,
-    dark: bool,
 }
 #[derive(Serialize)]
 pub struct Entry {
@@ -92,7 +91,6 @@ pub struct Start {
     kind: String,
     message: Option<String>,
     revision: Option<String>,
-    dark: bool,
 }
 #[tauri::command]
 pub async fn compose(handle: AppHandle, app: State<'_, Desktop>, start: Start) -> Reply<()> {
@@ -146,7 +144,6 @@ pub async fn compose(handle: AppHandle, app: State<'_, Desktop>, start: Start) -
         key,
         operation: None,
         locked,
-        dark: start.dark,
     });
     let result =
         WebviewWindowBuilder::new(&handle, "compose", WebviewUrl::App("compose.html".into()))
@@ -186,7 +183,6 @@ pub struct Data {
     files: Vec<(String, usize)>,
     locked: bool,
     saved: bool,
-    dark: bool,
 }
 #[derive(Deserialize)]
 pub struct Fields {
@@ -239,7 +235,6 @@ pub async fn editor_data(app: State<'_, Desktop>) -> Reply<Data> {
         files: e.files(),
         locked: e.locked,
         saved: e.key.is_some(),
-        dark: e.dark,
     })
 }
 #[tauri::command]
