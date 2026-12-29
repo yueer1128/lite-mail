@@ -9,6 +9,9 @@ pimalaya = ["dep:email","dep:secret-lib"]
 
 [dependencies]
 base64 = "0.22"
+ring = "0.17"
+url = "2"
+ureq = {version="3.6", default-features=false, features=["rustls-no-provider","rustls-webpki-roots"]}
 secret-lib = {version = "1", optional = true, default-features = false}
 email = {package = "email-lib", version = "=0.27.0", optional = true, default-features = false, features = ["tokio-rustls","imap","smtp"]}
 
@@ -25,12 +28,15 @@ tokio = {version = "1", features = ["net","io-util","macros","rt","time","sync"]
 tokio-rustls = {version = "0.26", default-features = false, features = ["ring","tls12"]}
 async-imap = {version = "0.12", default-features = false, features = ["runtime-tokio"]}
 futures-util = "0.3"
-async-http-proxy = {version = "1.2", features = ["runtime-tokio"]}
+async-http-proxy = {version = "1.2", features = ["runtime-tokio","basic-auth"]}
 tokio-socks = "0.5"
 
 serde = {version="1", features=["derive"]}
 serde_json = "1"
-lettre = {version = "0.11.27", default-features = false, features = ["smtp-transport","tokio1","builder"]}
+lettre = {version = "0.11.27", default-features = false, features = ["smtp-transport","tokio1-rustls-tls","builder"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Networking_WinHttp","Win32_Foundation"]}
 
 [dev-dependencies]
 rcgen = "0.14"

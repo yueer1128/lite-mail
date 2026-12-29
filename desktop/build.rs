@@ -13,6 +13,8 @@ fn main() {
         "conversation",
         "refresh",
         "add_provider",
+        "add_custom",
+        "add_oauth",
         "configure",
         "probe",
         "remove_account",

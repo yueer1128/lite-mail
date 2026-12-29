@@ -40,11 +40,13 @@ fn id(s: &str) -> Reply<i64> {
 }
 #[derive(Serialize)]
 struct Inbox {
+    servers: lite_mail::ServerSettings,
     account_id: String,
     address: String,
     version: String,
     route: &'static str,
     proxy: String,
+    proxy_auth: bool,
     last_refresh: Option<i64>,
     cached: u64,
     unread: Option<u64>,
@@ -57,15 +59,18 @@ async fn inboxes(app: State<'_, Desktop>) -> Reply<Vec<Inbox>> {
         .await?
         .into_iter()
         .map(|a| Inbox {
+            servers: a.servers,
             account_id: a.account.to_string(),
             address: a.address,
             version: a.version.to_string(),
+            proxy_auth: a.proxy_auth,
             proxy: match a.route {
-                Route::Direct => String::new(),
+                Route::Direct | Route::System => String::new(),
                 Route::Http(p) | Route::Socks(p) => p.to_string(),
             },
             route: match a.route {
                 Route::Direct => "direct",
+                Route::System => "system",
                 Route::Socks(_) => "socks5",
                 Route::Http(_) => "http_connect",
             },
@@ -266,17 +271,89 @@ async fn refresh(app: State<'_, Desktop>, account: String, folder: Option<String
     Ok(app.backend.refresh(account, folder).await?)
 }
 #[tauri::command]
+async fn add_oauth(
+    app: State<'_, Desktop>,
+    address: String,
+    mode: String,
+    proxy: String,
+    proxy_auth: Option<lite_mail::ProxyAuth>,
+) -> Reply<String> {
+    let route = actions::route(&mode, &proxy)?;
+    let guard = app.editor.lock().await;
+    if guard.is_some() {
+        return Err(Error::Blocked.into());
+    }
+    let id = app
+        .backend
+        .add_oauth(address, route, proxy_auth, |url| {
+            #[cfg(windows)]
+            {
+                use std::ptr::null;
+                use windows_sys::Win32::UI::{
+                    Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL,
+                };
+                if !url.starts_with("https://accounts.google.com/")
+                    && !url.starts_with("https://login.microsoftonline.com/")
+                {
+                    return Err(Error::Invalid);
+                }
+                let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
+                // SAFETY: NUL-terminated UTF-16 lives through the call. Only fixed
+                // provider authorization URLs created in Rust can reach the shell.
+                let status = unsafe {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        windows_sys::w!("open"),
+                        wide.as_ptr(),
+                        null(),
+                        null(),
+                        SW_SHOWNORMAL,
+                    )
+                };
+                if status as usize <= 32 {
+                    return Err(Error::Offline);
+                }
+                Ok(())
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = url;
+                Err(Error::Unsupported)
+            }
+        })
+        .await?;
+    Ok(id.to_string())
+}
+#[tauri::command]
+async fn add_custom(
+    app: State<'_, Desktop>,
+    address: String,
+    code: String,
+    mode: String,
+    proxy: String,
+    servers: lite_mail::ServerSettings,
+    proxy_auth: Option<lite_mail::ProxyAuth>,
+) -> Reply<String> {
+    let route = actions::route(&mode, &proxy)?;
+    Ok(app
+        .backend
+        .add_custom(address, route, servers, code, proxy_auth)
+        .await?
+        .to_string())
+}
+#[tauri::command]
 async fn add_provider(
     app: State<'_, Desktop>,
     address: String,
     code: String,
     mode: String,
     proxy: String,
+    proxy_auth: Option<lite_mail::ProxyAuth>,
 ) -> Reply<String> {
     let route = actions::route(&mode, &proxy)?;
     Ok(app
         .backend
-        .add_provider(address, route, code)
+        .add_provider_with_proxy(address, route, code, proxy_auth)
         .await?
         .to_string())
 }
@@ -331,6 +408,8 @@ fn main() {
             body,
             refresh,
             add_provider,
+            add_custom,
+            add_oauth,
             actions::configure,
             actions::probe,
             actions::remove_account,

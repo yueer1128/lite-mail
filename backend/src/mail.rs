@@ -186,8 +186,25 @@ type ImapSession =
     async_imap::Session<io::Join<io::Take<io::ReadHalf<MailStream>>, io::WriteHalf<MailStream>>>;
 impl Core {
     async fn connect_imap(&self, login: &Login) -> Result<ImapSession> {
-        let c = &login.config;
-        let stream = network::open(&self.tls, c.route, &c.imap_host, c.imap_port).await?;
+        let token = self.bearer(login).await?;
+        self.imap_auth(
+            &login.config,
+            login.proxy_auth.as_ref(),
+            token.as_deref().unwrap_or(&login.password),
+            token.is_some(),
+        )
+        .await
+    }
+    pub(super) async fn imap_auth(
+        &self,
+        c: &Config,
+        proxy_auth: Option<&ProxyAuth>,
+        secret: &str,
+        oauth: bool,
+    ) -> Result<ImapSession> {
+        let stream =
+            network::open_with_auth(&self.tls, c.route, proxy_auth, &c.imap_host, c.imap_port)
+                .await?;
         let (rx, tx) = io::split(stream);
         let mut client = async_imap::Client::new(io::join(rx.take(2 * 1024 * 1024), tx));
         client
@@ -195,13 +212,17 @@ impl Core {
             .await
             .map_err(|_| Error::Offline)?
             .ok_or(Error::Offline)?;
-        let mut session = client
-            .login(&c.login, login.password.as_str())
-            .await
-            .map_err(|(e, _)| match e {
-                Imap::No(_) => Error::Auth,
-                _ => Error::from(e),
-            })?;
+        let mut session = if oauth {
+            client
+                .authenticate("XOAUTH2", oauth::Xoauth(&c.login, secret))
+                .await
+        } else {
+            client.login(&c.login, secret).await
+        }
+        .map_err(|(e, _)| match e {
+            Imap::No(_) => Error::Auth,
+            _ => Error::from(e),
+        })?;
         if matches!(
             c.imap_host.as_str(),
             "imap.163.com" | "imap.126.com" | "imap.yeah.net"

@@ -13,19 +13,28 @@ function ask(title,note){
 }
 const info=id=>accounts.find(a=>a.account_id===id);
 function versioned(id){return {account:id,version:info(id).version}}
-function connection(){
-  return {account:edited.account_id,version:edited.version,mode:$("mode").value,proxy:$("proxy").value.trim()};
+function connection(remove=false){
+  const auth=remove?null:proxyInput("edit");
+  if(auth===false)return null;
+  const proxyChange=auth?{set:auth}:$("forgetProxy").checked?"clear":"keep";
+  return {account:edited.account_id,version:edited.version,mode:$("mode").value,proxy:$("proxy").value.trim(),proxyChange};
 }
 function resetTest(){
   testing++;
   $("probeResult").textContent="IMAP　未测试\nSMTP　未测试";
   $("configError").textContent="";
   $("probe").disabled=false;
-  $("endpoint").hidden=$("mode").value==="direct";
+  const mode=$("mode").value;
+  $("editSystem").hidden=mode!=="system";
+  $("endpoint").hidden=$("editAuth").hidden=!manualProxy(mode);
   if($("endpoint").hidden)$("proxy").value="";
+  const saved=edited.proxy_auth&&mode===edited.route&&$("proxy").value.trim()===edited.proxy;
+  $("forgetLine").hidden=!saved;
+  if(!saved)$("forgetProxy").checked=false;
+  $("editPass").placeholder=$("editUser").placeholder=saved?"留空保留原凭据":"可选";
 }
 function dirtyConfig(){
-  return $("mode").value!==edited.route||$("proxy").value.trim()!==edited.proxy||!!$("secret").value;
+  return $("mode").value!==edited.route||$("proxy").value.trim()!==edited.proxy||!!$("secret").value||!!$("editUser").value||!!$("editPass").value||$("forgetProxy").checked;
 }
 async function leaveSettings(){
   if(!dirtyConfig()||await ask("放弃连接设置的改动？","已保存的配置保持不变。"))$("config").close();
@@ -37,9 +46,13 @@ function selectAccount(){
   $("cacheStatus").textContent="";
   $("last").textContent=edited.last_refresh===null?"尚未同步":"最近同步 "+fmt(edited.last_refresh);
   $("mode").value=edited.route;
+  const servers=edited.servers;
+  clearProxyInput("edit");
+  $("forgetProxy").checked=false;
+  $("serverSummary").textContent="登录名　"+servers.login+"\nIMAP　"+servers.imap_host+":"+servers.imap_port+" · TLS\nSMTP　"+servers.smtp_host+":"+servers.smtp_port+(servers.smtp_starttls?" · STARTTLS":" · TLS");
   $("proxy").value=edited.proxy;
   $("secret").value="";
-  $("renew").hidden=!providerDomain(edited.address);
+  $("renew").hidden=usesOAuth(edited.address);
   resetTest();
 }
 $("settings").onclick=()=>{
@@ -54,11 +67,16 @@ $("which").onchange=async()=>{
   }
   selectAccount();
 };
-$("mode").onchange=$("secret").oninput=$("proxy").oninput=resetTest;
+$("mode").onchange=$("proxy").oninput=()=>{clearProxyInput("edit");resetTest()};
+$("secret").oninput=resetTest;
+$("editUser").oninput=$("editPass").oninput=()=>{$("forgetProxy").checked=false;resetTest()};
+$("forgetProxy").onchange=()=>{clearProxyInput("edit");resetTest()};
 $("dismiss").onclick=leaveSettings;
-$("config").onclose=()=>{testing++;$("secret").value=""};
+$("config").onclose=()=>{testing++;clearProxyInput("edit");$("secret").value=""};
 $("probe").onclick=async()=>{
-  const seq=++testing,candidate=connection();
+  const candidate=connection();
+  if(!candidate)return;
+  const seq=++testing;
   $("probe").disabled=true;
   $("probeResult").textContent="正在测试 IMAP 和 SMTP…";
   const results=await Promise.all([false,true].map(async smtp=>{
@@ -71,7 +89,8 @@ $("probe").onclick=async()=>{
   if(seq===testing){$("probe").disabled=false;$("probeResult").textContent=results.join("\n")}
 };
 async function commitSettings(remove){
-  const cfg=connection();
+  const cfg=connection(remove);
+  if(!cfg)return;
   if(remove&&!await ask("移除本地账号？",edited.address+"\n仅清理本机缓存、凭据和发送记录，不删除服务器邮件。请先处理未发送草稿。"))return;
   testing++;
   const controls=$("config").querySelectorAll("input,button,select");

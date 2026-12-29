@@ -190,6 +190,7 @@ version = "1.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29faa5d4d308266048bd7505ba55484315a890102f9345b9ff4b87de64201592"
 dependencies = [
+ "base64 0.13.1",
  "httparse",
  "thiserror 1.0.69",
  "tokio",
@@ -2064,9 +2065,12 @@ dependencies = [
  "nom 8.0.0",
  "percent-encoding",
  "quoted_printable",
+ "rustls 0.23.49",
  "socket2",
  "tokio",
+ "tokio-rustls 0.26.6",
  "url",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -2147,6 +2151,7 @@ dependencies = [
  "log",
  "mail-parser 0.11.9",
  "rcgen",
+ "ring",
  "rusqlite",
  "secret-lib",
  "serde",
@@ -2154,7 +2159,10 @@ dependencies = [
  "tokio",
  "tokio-rustls 0.26.6",
  "tokio-socks",
+ "ureq",
+ "url",
  "webpki-roots 1.0.12",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

@@ -31,7 +31,7 @@ def seed(folder):
     with closing(sqlite3.connect(folder / 'mail.sqlite3')) as db, db:
         db.executescript((root/'backend/src/schema.sql').read_text())
         for n in range(1,4):
-            db.execute("INSERT INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO accounts(id,address,login,imap_host,imap_port,smtp_host,smtp_port,route,version,credential) VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (n,f'team{n}@example.test','local','127.0.0.1',1,'127.0.0.1',1,'direct',1,f'fixture{n}'))
             db.execute("INSERT INTO folders VALUES(?,'INBOX',1,1770000000)",(n,))
         db.execute("INSERT INTO folders VALUES(1,'&XfJT0ZAB-',1,1770000000)")

@@ -67,7 +67,7 @@ function renderAccounts(){
     if(a.unread!==null)button.append(node("small","",a.unread));
     const failure=syncErrors.get(a.account_id);
     const last=a.last_refresh===null?"尚未同步":"上次同步 "+fmt(a.last_refresh);
-    const route=({direct:"直连",socks5:"SOCKS5",http_connect:"HTTP 代理"})[a.route]||a.route;
+    const route=({direct:"直连",system:"Windows 系统代理",socks5:"SOCKS5",http_connect:"HTTP 代理"})[a.route]||a.route;
     const status=syncing.has(a.account_id)?"正在同步…":failure?"同步失败 · "+failure:last;
     button.append(node("span","sync crop"+(failure?" failed":""),status));
     button.title=[a.address,route,last,failure].filter(Boolean).join(" · ");
@@ -399,40 +399,93 @@ function providerDomain(address){
   return ["qq.com","163.com","126.com","yeah.net"].includes(domain)?domain:null;
 }
 const supported=$("hosts").textContent;
+function usesOAuth(address){
+  return /@(gmail\.com|googlemail\.com|outlook\.com|hotmail\.com|live\.com)$/i.test(address);
+}
 function updateHosts(){
   const domain=providerDomain(fields.address.value);
+  const oauth=usesOAuth(fields.address.value);
+  const custom=!domain&&!oauth&&fields.address.validity.valid&&fields.address.value!=="";
+  const manual=$("manualServers");
+  if(manual.hidden===custom)fields.code.value="";
+  manual.hidden=manual.disabled=!custom;
+  fields.code.disabled=oauth;
+  fields.code.closest("label").hidden=oauth;
+  fields.code.closest("label").nextElementSibling.hidden=oauth;
+  $("save").textContent=oauth?"在浏览器中授权":"保存并同步";
+  if(oauth){
+    fields.code.value="";
+    $("hosts").textContent="邮件和令牌请求使用所选连接。授权页使用系统浏览器自己的网络设置。重新授权时请使用已保存的连接方式和地址。";
+    return;
+  }
+  if(custom){
+    $("hosts").textContent="收发共用登录名和授权码。请核对两台服务器，保存后将向所填服务器登录。";
+    return;
+  }
   $("hosts").textContent=domain?"收信 imap."+domain+" · 993　发信 smtp."+domain+" · 465":supported;
 }
 fields.address.oninput=updateHosts;
+fields.smtpSecurity.onchange=()=>{
+  const port=fields.smtpPort;
+  if(port.value==="465"||port.value==="587")port.value=fields.smtpSecurity.value==="starttls"?"587":"465";
+};
+function manualProxy(mode){return mode==="socks5"||mode==="http_connect"}
+function clearProxyInput(key){
+  $(key+"User").value=$(key+"Pass").value="";
+}
+function proxyInput(key){
+  const username=$(key+"User").value,password=$(key+"Pass").value;
+  if(!username&&!password)return null;
+  if(!username||!password||username.includes(":")){
+    $(key==="add"?"problem":"configError").textContent="请同时填写代理用户名和密码，用户名不能含冒号。";
+    return false;
+  }
+  return {username,password};
+}
 function updateProxy(){
-  const direct=fields.mode.value==="direct";
-  $("proxyLine").hidden=direct;
-  fields.proxy.required=!direct;
-  if(direct)fields.proxy.value="";
+  const manual=manualProxy(fields.mode.value);
+  $("addSystem").hidden=fields.mode.value!=="system";
+  $("proxyLine").hidden=$("addAuth").hidden=!manual;
+  fields.proxy.required=manual;
+  if(!manual)fields.proxy.value="";
+  clearProxyInput("add");
 }
 fields.mode.onchange=updateProxy;
+fields.proxy.oninput=()=>clearProxyInput("add");
 dialog.onclose=()=>{form.reset();updateProxy();updateHosts();$("problem").textContent=""};
 dialog.oncancel=e=>{if($("save").disabled)e.preventDefault()};
 form.onsubmit=async e=>{
   e.preventDefault();
   if($("save").disabled)return;
-  if(!providerDomain(fields.address.value)){
-    $("problem").textContent="暂不支持该邮箱。"+supported;
-    fields.code.value="";
-    fields.address.focus();
-    return;
-  }
+  const oauth=usesOAuth(fields.address.value);
+  const custom=!oauth&&!providerDomain(fields.address.value);
+  const proxyAuth=proxyInput("add");
+  if(proxyAuth===false)return;
   $("save").disabled=$("cancel").disabled=true;
   $("problem").textContent="";
   try{
-    const call=invoke("add_provider",Object.fromEntries(new FormData(form)));
+    if(oauth)$("problem").textContent="请在浏览器中完成授权。等待时间最多 3 分钟。";
+    let call;
+    const args={address:fields.address.value,mode:fields.mode.value,proxy:fields.proxy.value.trim(),proxyAuth};
+    if(oauth)call=invoke("add_oauth",args);
+    else{
+      args.code=fields.code.value;
+      if(custom)args.servers={
+        login:fields.login.value.trim(),
+        imap_host:fields.imapHost.value.trim(),imap_port:fields.imapPort.valueAsNumber,
+        smtp_host:fields.smtpHost.value.trim(),smtp_port:fields.smtpPort.valueAsNumber,
+        smtp_starttls:fields.smtpSecurity.value==="starttls"
+      };
+      call=invoke(custom?"add_custom":"add_provider",args);
+    }
+    clearProxyInput("add");
     fields.code.value="";
     const id=await call;
     dialog.close();
     accounts=await invoke("inboxes");
     choose(id);
     await sync([id]);
-  }catch(e){$(dialog.open?"problem":"notice").textContent=why(e)}
+  }catch(e){$(dialog.open?"problem":"notice").textContent=oauth&&e.code==="UNSUPPORTED"?"请先配置该服务商的桌面 OAuth 客户端 ID。":why(e)}
   finally{fields.code.value="";$("save").disabled=$("cancel").disabled=false}
 };
 (async()=>{

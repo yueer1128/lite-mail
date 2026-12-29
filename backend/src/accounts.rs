@@ -9,6 +9,7 @@ pub struct Config {
     pub imap_port: u16,
     pub smtp_host: String,
     pub smtp_port: u16,
+    pub smtp_starttls: bool,
     pub route: Route,
 }
 #[derive(Clone, Debug)]

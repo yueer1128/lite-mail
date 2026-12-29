@@ -1,6 +1,7 @@
 //! Local-first mailbox. The standalone QQ check does not create an account.
 mod accounts;
 mod folders;
+mod oauth;
 pub use folders::FolderEdit;
 mod operations;
 mod outbox;
@@ -16,7 +17,7 @@ mod network;
 mod store;
 use accounts::Vault;
 pub use accounts::{Account, Config};
-pub use network::Route;
+pub use network::{ProxyAuth, Route};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use store::Store;
 use tokio::sync::{Mutex, RwLock, Semaphore, watch};
@@ -126,6 +127,7 @@ pub struct ConversationItem {
     pub folder: String,
 }
 struct Login {
+    proxy_auth: Option<ProxyAuth>,
     id: i64,
     version: i64,
     config: Config,
@@ -185,6 +187,7 @@ struct State {
     closed: bool,
 }
 struct Core {
+    access: Mutex<HashMap<i64, oauth::Access>>,
     store: Arc<Store>,
     db: Arc<Semaphore>,
     tls: TlsConnector,
@@ -291,6 +294,7 @@ impl Backend {
     }
     fn new(store: Store, tls: TlsConnector) -> Self {
         Self(Arc::new(Core {
+            access: Mutex::new(HashMap::new()),
             store: Arc::new(store),
             db: Arc::new(Semaphore::new(1)),
             tls,

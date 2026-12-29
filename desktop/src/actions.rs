@@ -10,6 +10,7 @@ pub fn route(mode: &str, proxy: &str) -> Reply<Route> {
     let endpoint = || proxy.parse().map_err(|_| Error::Invalid);
     Ok(match mode {
         "direct" if proxy.is_empty() => Route::Direct,
+        "system" if proxy.is_empty() => Route::System,
         "socks5" => Route::Socks(endpoint()?),
         "http_connect" => Route::Http(endpoint()?),
         _ => return Err(Error::Invalid.into()),
@@ -24,13 +25,20 @@ pub async fn configure(
     mode: String,
     proxy: String,
     code: Option<String>,
+    proxy_change: Option<lite_mail::ProxyChange>,
 ) -> Reply<()> {
     let editor = app.editor.lock().await;
     if editor.is_some() {
         return Err(Error::Blocked.into());
     }
     app.backend
-        .update_connection(id(&account)?, id(&version)?, route(&mode, &proxy)?, code)
+        .configure_proxy(
+            id(&account)?,
+            id(&version)?,
+            route(&mode, &proxy)?,
+            code,
+            proxy_change.unwrap_or_default(),
+        )
         .await?;
     automatic::stop(&app, id(&account)?);
     Ok(())
@@ -73,10 +81,17 @@ pub async fn probe(
     mode: String,
     proxy: String,
     smtp: bool,
+    proxy_change: Option<lite_mail::ProxyChange>,
 ) -> Reply<u64> {
     Ok(app
         .backend
-        .test_route(id(&account)?, id(&version)?, route(&mode, &proxy)?, smtp)
+        .probe_proxy(
+            id(&account)?,
+            id(&version)?,
+            route(&mode, &proxy)?,
+            smtp,
+            proxy_change.unwrap_or_default(),
+        )
         .await?
         .as_millis() as u64)
 }

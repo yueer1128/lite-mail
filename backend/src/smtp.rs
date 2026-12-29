@@ -58,15 +58,50 @@ fn classify(e: SmtpError) -> Error {
         Error::Offline
     }
 }
+pub(super) async fn starttls(c: &Config, auth: Option<&ProxyAuth>) -> Result<AsyncSmtpConnection> {
+    if !c.smtp_starttls {
+        return Err(Error::Unsupported);
+    }
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let hello = ClientId::Domain("localhost".into());
+        let tls = lettre::transport::smtp::client::TlsParameters::new(c.smtp_host.clone())
+            .map_err(|_| Error::Tls)?;
+        let stream = network::tunnel(c.route, auth, &c.smtp_host, c.smtp_port).await?;
+        let mut conn = AsyncSmtpConnection::connect_with_transport(Box::new(stream), &hello)
+            .await
+            .map_err(classify)?;
+        conn.starttls(tls, &hello).await.map_err(|_| Error::Tls)?;
+        Ok(conn)
+    })
+    .await
+    .map_err(|_| Error::Timeout)?
+}
+
 pub(super) async fn deliver(core: &Core, sub: &mut Submission, started: &mut bool) -> Result<()> {
     sub.report.stage = SendStage::Connect;
     let c = &sub.login.config;
-    // The injected stream is authenticated by network::open. Never fall back to plaintext.
-    if c.smtp_port == 587 {
-        return Err(Error::Unsupported);
-    }
-    let io = network::open(&core.tls, c.route, &c.smtp_host, c.smtp_port).await?;
-    let mut conn = authenticate(io, c, &sub.login.password, &mut sub.report.stage).await?;
+    let token = core.bearer(&sub.login).await?;
+    let mut conn = if c.smtp_starttls {
+        starttls(c, sub.login.proxy_auth.as_ref()).await?
+    } else {
+        let io = network::open_with_auth(
+            &core.tls,
+            c.route,
+            sub.login.proxy_auth.as_ref(),
+            &c.smtp_host,
+            c.smtp_port,
+        )
+        .await?;
+        greeting(io).await?
+    };
+    sub.report.stage = SendStage::Authenticate;
+    authenticate(
+        &mut conn,
+        c,
+        token.as_deref().unwrap_or(&sub.login.password),
+        token.is_some(),
+    )
+    .await?;
     sub.report.stage = SendStage::Envelope;
     let mut options = vec![];
     if !sub.wire.is_ascii() {
@@ -140,22 +175,27 @@ pub(super) async fn probe_ehlo(io: Verified) -> Result<bool> {
     Ok(auth)
 }
 
-async fn authenticate(
-    io: Verified,
-    c: &Config,
-    password: &str,
-    stage: &mut SendStage,
-) -> Result<AsyncSmtpConnection> {
-    let mut conn = AsyncSmtpConnection::connect_with_transport(
+async fn greeting(io: Verified) -> Result<AsyncSmtpConnection> {
+    AsyncSmtpConnection::connect_with_transport(
         Box::new(SmtpStream(io)),
         &ClientId::Domain("localhost".into()),
     )
     .await
-    .map_err(classify)?;
-    *stage = SendStage::Authenticate;
+    .map_err(classify)
+}
+async fn authenticate(
+    conn: &mut AsyncSmtpConnection,
+    c: &Config,
+    password: &str,
+    oauth: bool,
+) -> Result<()> {
     let auth = conn
         .auth(
-            &[Mechanism::Plain, Mechanism::Login],
+            if oauth {
+                &[Mechanism::Xoauth2]
+            } else {
+                &[Mechanism::Plain, Mechanism::Login]
+            },
             &Credentials::new(c.login.clone(), password.to_string()),
         )
         .await
@@ -169,11 +209,11 @@ async fn authenticate(
     if !auth.has_code(235) {
         return Err(Error::Auth);
     }
-    Ok(conn)
+    Ok(())
 }
 pub(super) async fn verify(io: Verified, c: &Config, password: &str) -> Result<()> {
-    let mut stage = SendStage::Connect;
-    let mut conn = authenticate(io, c, password, &mut stage).await?;
+    let mut conn = greeting(io).await?;
+    authenticate(&mut conn, c, password, false).await?;
     conn.quit().await.map_err(classify)?;
     Ok(())
 }

@@ -52,6 +52,7 @@ fn config(n: i64) -> Config {
         imap_port: 993,
         smtp_host: "smtp.example.test".into(),
         smtp_port: 465,
+        smtp_starttls: false,
         route: Route::Direct,
     }
 }
@@ -289,7 +290,7 @@ fn upgrade_v3_rechecks_unknown_ranges_and_preserves_body() {
     drop(db);
     rusqlite::Connection::open(&f.0)
         .unwrap()
-        .execute_batch("DROP TRIGGER body_fts_insert; DROP TRIGGER body_fts_delete; DROP TRIGGER body_fts_update; DROP TABLE body_fts; DROP TABLE body_format; DROP TABLE sync_ranges; PRAGMA user_version=3;")
+        .execute_batch("ALTER TABLE accounts DROP COLUMN smtp_starttls; DROP TRIGGER body_fts_insert; DROP TRIGGER body_fts_delete; DROP TRIGGER body_fts_update; DROP TABLE body_fts; DROP TABLE body_format; DROP TABLE sync_ranges; PRAGMA user_version=3;")
         .unwrap();
     let db = f.db();
     assert_eq!(anchor_uid(&db, id), 60 * 3);
@@ -1961,7 +1962,7 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        9
+        11
     );
 }
 
@@ -2149,6 +2150,73 @@ async fn netease_id_over_local_proxy() {
     .await
     .unwrap();
 }
+#[tokio::test]
+async fn saved_proxy_credentials_follow_only_the_original_endpoint() {
+    let f = Temp::new();
+    let app = Backend::new(f.db(), Backend::tls_connector().unwrap());
+    let route = Route::Http("127.0.0.1:8888".parse().unwrap());
+    let auth = ProxyAuth {
+        username: "fixture".into(),
+        password: "proxy:secret".into(),
+    };
+    let id = app
+        .add_provider_with_proxy("fixture@qq.com".into(), route, "mail".into(), Some(auth))
+        .await
+        .unwrap();
+    let db = &app.0.store;
+    assert!(app.inbox_summaries().await.unwrap()[0].proxy_auth);
+    let other = Route::Socks("127.0.0.1:8888".parse().unwrap());
+    assert!(db.saved_proxy(id, 1, other).unwrap().is_none());
+    assert!(
+        db.saved_proxy(id, 1, Route::Http("127.0.0.1:8889".parse().unwrap()))
+            .unwrap()
+            .is_none()
+    );
+    app.update_connection(id, 1, route, Some("replacement".into()))
+        .await
+        .unwrap();
+    let login = db.login(id).unwrap();
+    assert!(login.proxy_auth.unwrap().password == "proxy:secret");
+    assert!(login.password.as_str() == "replacement");
+    app.update_connection(id, 2, Route::System, None)
+        .await
+        .unwrap();
+    assert!(db.login(id).unwrap().proxy_auth.is_none());
+    assert!(!app.inbox_summaries().await.unwrap()[0].proxy_auth);
+    app.update_connection(id, 3, route, None).await.unwrap();
+    assert!(db.login(id).unwrap().proxy_auth.is_none());
+}
+
+#[tokio::test]
+async fn outlook_route_and_refresh_are_bound_to_the_saved_account() {
+    let f = Temp::new();
+    let app = Backend::new(f.db(), Backend::tls_connector().unwrap());
+    let mut c = config(1);
+    c.address = "test@outlook.com".into();
+    c.login = c.address.clone();
+    c.imap_host = "outlook.office365.com".into();
+    c.smtp_host = "smtp-mail.outlook.com".into();
+    c.smtp_port = 587;
+    c.smtp_starttls = true;
+    let db = &app.0.store;
+    let id = db
+        .save(c.clone(), Zeroizing::new("lite-oauth2:first".into()))
+        .unwrap();
+    let proxy = Route::Http("127.0.0.1:12345".parse().unwrap());
+    app.update_connection(id, 1, proxy, None).await.unwrap();
+    assert_eq!(db.login(id).unwrap().config.route, proxy);
+    db.rotate(id, 2, Zeroizing::new("lite-oauth2:second".into()))
+        .unwrap();
+    assert!(db.login(id).unwrap().password.as_str() == "lite-oauth2:second");
+    db.save(c, Zeroizing::new("lite-oauth2:new".into()))
+        .unwrap();
+    assert_eq!(
+        db.rotate(id, 1, Zeroizing::new("obsolete".into())),
+        Err(Error::AccountChanged)
+    );
+    assert!(db.login(id).unwrap().password.as_str() == "lite-oauth2:new");
+}
+
 #[tokio::test]
 async fn netease_presets() {
     let f = Temp::new();

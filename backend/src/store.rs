@@ -15,11 +15,15 @@ impl From<rusqlite::Error> for Error {
 fn encode(route: Route) -> String {
     match route {
         Route::Direct => "direct".into(),
+        Route::System => "system".into(),
         Route::Http(a) => format!("http {a}"),
         Route::Socks(a) => format!("socks {a}"),
     }
 }
 fn decode(s: String) -> Result<Route> {
+    if s == "system" {
+        return Ok(Route::System);
+    }
     if s == "direct" {
         return Ok(Route::Direct);
     }
@@ -29,6 +33,19 @@ fn decode(s: String) -> Result<Route> {
         "http" => Ok(Route::Http(addr)),
         "socks" => Ok(Route::Socks(addr)),
         _ => Err(Error::Blocked),
+    }
+}
+
+impl ProxyAuth {
+    fn packed(&self) -> Zeroizing<String> {
+        Zeroizing::new(format!("{}:{}", self.username, self.password))
+    }
+    fn unpack(s: &str) -> Option<Self> {
+        let (user, pass) = s.split_once(':')?;
+        Some(Self {
+            username: user.into(),
+            password: pass.into(),
+        })
     }
 }
 
@@ -42,7 +59,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=9 => {}
+            1..=11 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -92,6 +109,23 @@ impl Store {
                 PRAGMA user_version=9;",
             )?;
         }
+        if version < 10 {
+            tx.execute_batch(
+                "ALTER TABLE accounts ADD COLUMN smtp_starttls INTEGER NOT NULL DEFAULT 0 CHECK(smtp_starttls IN (0,1));
+                 UPDATE accounts SET smtp_starttls=1 WHERE smtp_port=587 AND smtp_host='smtp-mail.outlook.com' AND route='direct';
+                 PRAGMA user_version=10;",
+            )?;
+        }
+        if version < 11 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS proxy_credentials(
+                    account INTEGER PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+                    credential TEXT NOT NULL UNIQUE);
+                 CREATE TRIGGER IF NOT EXISTS proxy_cleanup BEFORE DELETE ON proxy_credentials
+                 BEGIN INSERT OR IGNORE INTO cleanup VALUES(old.credential); END;
+                 PRAGMA user_version=11;",
+            )?;
+        }
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
             [],
@@ -120,7 +154,18 @@ impl Store {
         Ok(())
     }
     pub fn save(&self, c: Config, password: Zeroizing<String>) -> Result<i64> {
+        self.save_with_proxy(c, password, None)
+    }
+    pub fn save_with_proxy(
+        &self,
+        c: Config,
+        password: Zeroizing<String>,
+        auth: Option<ProxyAuth>,
+    ) -> Result<i64> {
         c.validate()?;
+        if auth.as_ref().is_some_and(|a| !a.valid(c.route)) {
+            return Err(Error::Invalid);
+        }
         if password.is_empty() || password.contains(['\r', '\n', '\0']) {
             return Err(Error::Invalid);
         }
@@ -128,6 +173,15 @@ impl Store {
         let key: String = db.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
         db.execute("INSERT INTO cleanup VALUES (?)", [&key])?;
         self.vault.write(&key, &password)?;
+        let proxy_key = if let Some(a) = auth {
+            let proxy_key = format!("proxy-{key}");
+            db.execute("INSERT INTO cleanup VALUES (?)", [&proxy_key])?;
+            let value = Zeroizing::new(format!("{}\n{}", encode(c.route), a.packed().as_str()));
+            self.vault.write(&proxy_key, &value)?;
+            Some(proxy_key)
+        } else {
+            None
+        };
         let tx = db.transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO cleanup SELECT credential FROM accounts WHERE address=?",
@@ -141,17 +195,22 @@ impl Store {
             params![c.address, c.login, c.imap_host, c.imap_port],
         )?;
         let id = tx.query_row(
-            "INSERT INTO accounts(address,login,imap_host,imap_port,smtp_host,smtp_port,route,version,credential)
-             VALUES(?,?,?,?,?,?,?,1,?)
+            "INSERT INTO accounts(address,login,imap_host,imap_port,smtp_host,smtp_port,route,version,credential,smtp_starttls)
+             VALUES(?,?,?,?,?,?,?,1,?,?)
              ON CONFLICT(address) DO UPDATE SET
                 login=excluded.login, imap_host=excluded.imap_host, imap_port=excluded.imap_port,
-                smtp_host=excluded.smtp_host, smtp_port=excluded.smtp_port, route=excluded.route,
+                smtp_host=excluded.smtp_host, smtp_port=excluded.smtp_port, smtp_starttls=excluded.smtp_starttls, route=excluded.route,
                 version=version+1, credential=excluded.credential
              RETURNING id",
-            params![c.address,c.login,c.imap_host,c.imap_port,c.smtp_host,c.smtp_port,encode(c.route),key],
+            params![c.address,c.login,c.imap_host,c.imap_port,c.smtp_host,c.smtp_port,encode(c.route),key,c.smtp_starttls],
             |r|r.get(0),
         )?;
-        tx.execute("DELETE FROM cleanup WHERE credential=?", [key])?;
+        tx.execute("DELETE FROM proxy_credentials WHERE account=?", [id])?;
+        if let Some(k) = proxy_key {
+            tx.execute("INSERT INTO proxy_credentials VALUES (?,?)", params![id, k])?;
+            tx.execute("DELETE FROM cleanup WHERE credential=?", [&k])?;
+        }
+        tx.execute("DELETE FROM cleanup WHERE credential=?", [&key])?;
         tx.commit()?;
         drop(db);
         let _ = self.cleanup();
@@ -185,11 +244,11 @@ impl Store {
     }
     fn config(db: &Connection, id: i64) -> Result<(Config, i64, String)> {
         let (mut c,route,v,key)=db.query_row(
-            "SELECT address,login,imap_host,imap_port,smtp_host,smtp_port,route,version,credential
+            "SELECT address,login,imap_host,imap_port,smtp_host,smtp_port,route,version,credential,smtp_starttls
              FROM accounts WHERE id=?",[id],|r|{
                 let config=Config{
                     address:r.get(0)?,login:r.get(1)?,imap_host:r.get(2)?,imap_port:r.get(3)?,
-                    smtp_host:r.get(4)?,smtp_port:r.get(5)?,route:Route::Direct,
+                    smtp_host:r.get(4)?,smtp_port:r.get(5)?,smtp_starttls:r.get(9)?,route:Route::Direct,
                 };
                 Ok((config,r.get(6)?,r.get(7)?,r.get(8)?))
             }).optional()?.ok_or(Error::Stale)?;
@@ -313,14 +372,51 @@ impl Store {
         Ok(db.prepare("SELECT email,name FROM contacts WHERE account=? ORDER BY name COLLATE NOCASE,email")?.query_map([account],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn change_route(&self, id: i64, version: i64, route: Route) -> Result<()> {
-        if self.lock()?.execute(
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM proxy_credentials WHERE account IN (SELECT id FROM accounts WHERE id=? AND version=? AND route<>?)",params![id,version,encode(route)])?;
+        if tx.execute(
             "UPDATE accounts SET route=?,version=version+1 WHERE id=? AND version=?",
             params![encode(route), id, version],
         )? != 1
         {
             return Err(Error::AccountChanged);
         }
+        tx.commit()?;
+        drop(db);
+        let _ = self.cleanup();
         Ok(())
+    }
+    fn read_proxy(&self, db: &Connection, id: i64, route: Route) -> Result<Option<ProxyAuth>> {
+        let key: Option<String> = db
+            .query_row(
+                "SELECT credential FROM proxy_credentials WHERE account=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(key) = key else { return Ok(None) };
+        let data = self.vault.read(&key).map_err(|_| Error::Vault)?;
+        let (endpoint, auth) = data.split_once('\n').ok_or(Error::Vault)?;
+        if endpoint != encode(route) {
+            return Err(Error::Blocked);
+        }
+        Ok(Some(
+            ProxyAuth::unpack(auth)
+                .filter(|a| a.valid(route))
+                .ok_or(Error::Vault)?,
+        ))
+    }
+    pub fn saved_proxy(&self, id: i64, version: i64, route: Route) -> Result<Option<ProxyAuth>> {
+        let db = self.lock()?;
+        let (c, v, _) = Self::config(&db, id)?;
+        if version != v {
+            return Err(Error::AccountChanged);
+        }
+        if c.route != route {
+            return Ok(None);
+        }
+        self.read_proxy(&db, id, route)
     }
     pub fn accounts(&self) -> Result<Vec<Account>> {
         let db = self.lock()?;
@@ -343,10 +439,27 @@ impl Store {
             })
             .collect()
     }
+    pub fn rotate(&self, id: i64, version: i64, secret: Zeroizing<String>) -> Result<()> {
+        let db = self.lock()?;
+        let (_, v, key) = Self::config(&db, id)?;
+        if v != version {
+            return Err(Error::AccountChanged);
+        }
+        self.vault.write(&key, &secret)
+    }
+    pub fn login_secret(&self, id: i64, version: i64) -> Result<Zeroizing<String>> {
+        let db = self.lock()?;
+        let (_, v, key) = Self::config(&db, id)?;
+        if version != v {
+            return Err(Error::AccountChanged);
+        }
+        self.vault.read(&key)
+    }
     pub fn login(&self, id: i64) -> Result<Login> {
         let db = self.lock()?;
         let (config, version, key) = Self::config(&db, id)?;
         Ok(Login {
+            proxy_auth: self.read_proxy(&db, id, config.route)?,
             id,
             version,
             config,
@@ -369,7 +482,7 @@ impl Store {
         let db = self.lock()?;
         let mut q = db.prepare(
             "SELECT a.id,a.address,a.version,a.route,f.refreshed,count(m.id),
-            coalesce(sum(m.seen=0),0) FROM accounts a
+            coalesce(sum(m.seen=0),0),a.imap_host,a.imap_port,a.smtp_host,a.smtp_port,a.smtp_starttls,a.login,EXISTS(SELECT 1 FROM proxy_credentials WHERE account=a.id) FROM accounts a
             LEFT JOIN folders f ON a.id=f.account AND f.name='INBOX'
             LEFT JOIN messages m ON m.account=a.id AND m.folder='INBOX'
             GROUP BY a.id ORDER BY a.id",
@@ -383,11 +496,32 @@ impl Store {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                ServerSettings {
+                    imap_host: r.get(7)?,
+                    imap_port: r.get(8)?,
+                    smtp_host: r.get(9)?,
+                    smtp_port: r.get(10)?,
+                    smtp_starttls: r.get(11)?,
+                    login: r.get(12)?,
+                },
+                r.get(13)?,
             ))
         })?
         .map(|row| {
-            let (account, address, version, route, last_refresh, cached, unread) = row?;
+            let (
+                account,
+                address,
+                version,
+                route,
+                last_refresh,
+                cached,
+                unread,
+                servers,
+                proxy_auth,
+            ) = row?;
             Ok(InboxSummary {
+                proxy_auth,
+                servers,
                 account,
                 address,
                 version,

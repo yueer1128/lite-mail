@@ -55,7 +55,45 @@ pub struct FolderSummary {
     pub unread: Option<u64>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    pub login: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_starttls: bool,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyChange {
+    #[default]
+    Keep,
+    Clear,
+    Set(ProxyAuth),
+}
+impl ProxyChange {
+    pub(crate) fn resolve(
+        self,
+        db: &Store,
+        id: i64,
+        version: i64,
+        route: Route,
+    ) -> Result<Option<ProxyAuth>> {
+        match self {
+            Self::Keep => db.saved_proxy(id, version, route),
+            Self::Clear => Ok(None),
+            Self::Set(a) if a.valid(route) => Ok(Some(a)),
+            Self::Set(_) => Err(Error::Invalid),
+        }
+    }
+}
+
 pub struct InboxSummary {
+    pub proxy_auth: bool,
+    pub servers: ServerSettings,
     pub account: i64,
     pub address: String,
     pub version: i64,
@@ -65,6 +103,30 @@ pub struct InboxSummary {
     pub unread: u64,
 }
 impl Config {
+    fn validate_custom(&self) -> Result<()> {
+        self.validate()?;
+        if !self.address.is_ascii()
+            || self.address.parse::<lettre::Address>().is_err()
+            || Config::provider(self.address.clone(), self.route).is_ok()
+            || oauth::is_oauth_address(&self.address)
+        {
+            return Err(Error::Invalid);
+        }
+        for host in [&self.imap_host, &self.smtp_host] {
+            if host.len() > 253
+                || host.split('.').any(|part| {
+                    part.is_empty()
+                        || part.len() > 63
+                        || part.starts_with('-')
+                        || part.ends_with('-')
+                        || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(())
+    }
     pub fn qq(address: String, route: Route) -> Result<Self> {
         let config = Self::provider(address, route)?;
         if config.imap_host != "imap.qq.com" {
@@ -93,6 +155,7 @@ impl Config {
             imap_port: 993,
             smtp_host: format!("smtp.{domain}"),
             smtp_port: 465,
+            smtp_starttls: false,
         };
         config.validate()?;
         Ok(config)
@@ -116,14 +179,55 @@ impl Backend {
     pub async fn add_qq(&self, address: String, route: Route, code: String) -> Result<i64> {
         let code = Zeroizing::new(code);
         let config = Config::qq(address, route)?;
-        self.add_preset(config, code).await
+        self.add_preset(config, code, None).await
     }
     pub async fn add_provider(&self, address: String, route: Route, code: String) -> Result<i64> {
-        let code = Zeroizing::new(code);
-        self.add_preset(Config::provider(address, route)?, code)
+        self.add_provider_with_proxy(address, route, code, None)
             .await
     }
-    async fn add_preset(&self, config: Config, code: Zeroizing<String>) -> Result<i64> {
+    pub async fn add_provider_with_proxy(
+        &self,
+        address: String,
+        route: Route,
+        code: String,
+        auth: Option<ProxyAuth>,
+    ) -> Result<i64> {
+        let code = Zeroizing::new(code);
+        self.add_preset(Config::provider(address, route)?, code, auth)
+            .await
+    }
+    pub async fn add_custom(
+        &self,
+        address: String,
+        route: Route,
+        servers: ServerSettings,
+        code: String,
+        auth: Option<ProxyAuth>,
+    ) -> Result<i64> {
+        let code = Zeroizing::new(code);
+        let config = Config {
+            login: if servers.login.is_empty() {
+                address.clone()
+            } else {
+                servers.login
+            },
+            address,
+            imap_host: servers.imap_host.to_ascii_lowercase(),
+            imap_port: servers.imap_port,
+            smtp_host: servers.smtp_host.to_ascii_lowercase(),
+            smtp_port: servers.smtp_port,
+            smtp_starttls: servers.smtp_starttls,
+            route,
+        };
+        config.validate_custom()?;
+        self.add_preset(config, code, auth).await
+    }
+    pub(super) async fn add_preset(
+        &self,
+        config: Config,
+        code: Zeroizing<String>,
+        auth: Option<ProxyAuth>,
+    ) -> Result<i64> {
         let state = self.0.state.lock().await;
         if state.closed {
             return Err(Error::Cancelled);
@@ -133,7 +237,7 @@ impl Backend {
                 if db.find(&config.address)?.is_some() {
                     return Err(Error::AccountExists);
                 }
-                db.save(config, code)
+                db.save_with_proxy(config, code, auth)
             })
             .await
     }
@@ -144,6 +248,17 @@ impl Backend {
         version: i64,
         route: Route,
         code: Option<String>,
+    ) -> Result<()> {
+        self.configure_proxy(id, version, route, code, ProxyChange::Keep)
+            .await
+    }
+    pub async fn configure_proxy(
+        &self,
+        id: i64,
+        version: i64,
+        route: Route,
+        code: Option<String>,
+        change: ProxyChange,
     ) -> Result<()> {
         let code = code.map(Zeroizing::new);
         let mut state = self.0.state.lock().await;
@@ -156,14 +271,26 @@ impl Backend {
             .await?;
         config.route = route;
         config.validate()?;
-        if code.is_some() && config != Config::provider(config.address.clone(), route)? {
-            return Err(Error::Unsupported);
+        if code.is_some() {
+            match Config::provider(config.address.clone(), route) {
+                Ok(preset) if config == preset => {}
+                Ok(_) => return Err(Error::Unsupported),
+                Err(_) => config.validate_custom()?,
+            }
         }
         state.stop(id).await;
         self.0
-            .local(move |db| match code {
-                Some(secret) => db.save(config, secret).map(|_| ()),
-                None => db.change_route(id, version, route),
+            .local(move |db| {
+                if code.is_none() && matches!(change, ProxyChange::Keep) {
+                    return db.change_route(id, version, route);
+                }
+                db.checked_config(id, version)?;
+                let auth = change.resolve(db, id, version, route)?;
+                let secret = match code {
+                    Some(secret) => secret,
+                    None => db.login_secret(id, version)?,
+                };
+                db.save_with_proxy(config, secret, auth).map(|_| ())
             })
             .await
     }
@@ -191,6 +318,17 @@ impl Backend {
         route: Route,
         smtp: bool,
     ) -> Result<Duration> {
+        self.probe_proxy(id, version, route, smtp, ProxyChange::Keep)
+            .await
+    }
+    pub async fn probe_proxy(
+        &self,
+        id: i64,
+        version: i64,
+        route: Route,
+        smtp: bool,
+        change: ProxyChange,
+    ) -> Result<Duration> {
         let mut state = self.0.state.lock().await;
         let mut stop = state.token(id)?;
         let mut c = self
@@ -199,17 +337,28 @@ impl Backend {
             .await?;
         drop(state);
         c.route = route;
+        let auth = self
+            .0
+            .local(move |db| change.resolve(db, id, version, route))
+            .await?;
         c.validate()?;
+        let start = std::time::Instant::now();
+        if smtp && c.smtp_starttls {
+            return tokio::select! {
+                biased;
+                _ = stop.changed() => Err(Error::Cancelled),
+                result = smtp::starttls(&c,auth.as_ref()) => result.map(|_| start.elapsed()),
+            };
+        }
         let (host, port) = if smtp {
             (c.smtp_host, c.smtp_port)
         } else {
             (c.imap_host, c.imap_port)
         };
-        let start = std::time::Instant::now();
         tokio::select! {
             biased;
             _=stop.changed()=>Err(Error::Cancelled),
-            result=network::open(&self.0.tls,route,&host,port)=>{result?;Ok(start.elapsed())}
+            result=network::open_with_auth(&self.0.tls,route,auth.as_ref(),&host,port)=>{result?;Ok(start.elapsed())}
         }
     }
     pub async fn cached_attachments(&self, id: i64) -> Result<Vec<Attachment>> {

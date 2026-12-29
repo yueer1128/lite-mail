@@ -18,6 +18,8 @@
     "allow-conversation",
     "allow-refresh",
     "allow-add-provider",
+    "allow-add-custom",
+    "allow-add-oauth",
     "allow-configure",
     "allow-probe",
     "allow-remove-account",
