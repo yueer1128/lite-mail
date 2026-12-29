@@ -294,6 +294,7 @@ fn main() {
             actions::configure,
             actions::probe,
             actions::remove_account,
+            actions::clear_cached_bodies,
             actions::change_message,
             actions::batch_flags,
             actions::download_file,

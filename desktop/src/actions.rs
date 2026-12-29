@@ -37,6 +37,18 @@ pub async fn configure(
 }
 
 #[tauri::command]
+pub async fn clear_cached_bodies(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+) -> Reply<usize> {
+    Ok(app
+        .backend
+        .clear_cached_bodies(id(&account)?, id(&version)?)
+        .await?)
+}
+
+#[tauri::command]
 pub async fn remove_account(
     app: State<'_, Desktop>,
     account: String,

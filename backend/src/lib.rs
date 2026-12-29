@@ -15,7 +15,7 @@ pub use accounts::{Account, Config};
 pub use network::Route;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use store::Store;
-use tokio::sync::{Mutex, Semaphore, watch};
+use tokio::sync::{Mutex, RwLock, Semaphore, watch};
 use tokio_rustls::{TlsConnector, rustls};
 use zeroize::Zeroizing;
 
@@ -159,6 +159,7 @@ struct Job {
 struct State {
     jobs: HashMap<i64, Job>,
     gates: HashMap<i64, Arc<Mutex<()>>>,
+    body_writes: HashMap<i64, Arc<RwLock<()>>>,
     cancel: HashMap<i64, watch::Sender<bool>>,
     send_cancel: HashMap<i64, watch::Sender<bool>>,
     closed: bool,
@@ -236,6 +237,7 @@ impl State {
         }
         self.jobs.remove(&id);
         self.gates.remove(&id);
+        self.body_writes.remove(&id);
     }
 }
 impl Backend {
@@ -275,6 +277,7 @@ impl Backend {
             state: Mutex::new(State {
                 jobs: HashMap::new(),
                 gates: HashMap::new(),
+                body_writes: HashMap::new(),
                 cancel: HashMap::new(),
                 send_cancel: HashMap::new(),
                 closed: false,
@@ -323,6 +326,28 @@ impl Backend {
     pub async fn cached_body(&self, id: i64) -> Result<String> {
         self.0.local(move |db| db.body(id)).await
     }
+    /// Refuse cleanup while a download could repopulate this account's cache.
+    pub async fn clear_cached_bodies(&self, account: i64, version: i64) -> Result<usize> {
+        let mut state = self.0.state.lock().await;
+        if state.closed {
+            return Err(Error::Cancelled);
+        }
+        let guard = state
+            .body_writes
+            .get(&account)
+            .map(|lock| lock.clone().try_write_owned())
+            .transpose()
+            .map_err(|_| Error::Blocked)?;
+        let result = self
+            .0
+            .local(move |db| {
+                let _guard = guard;
+                db.clear_cached_bodies(account, version)
+            })
+            .await;
+        state.body_writes.remove(&account);
+        result
+    }
     pub async fn get_message(&self, id: i64) -> Result<String> {
         match self.cached_body(id).await {
             Err(Error::NotCached) => {}
@@ -331,6 +356,13 @@ impl Backend {
         let mut state = self.0.state.lock().await;
         let loc = self.0.local(move |db| db.location(id)).await?;
         let token = state.token(loc.account)?;
+        let _download = state
+            .body_writes
+            .entry(loc.account)
+            .or_default()
+            .clone()
+            .try_read_owned()
+            .map_err(|_| Error::Blocked)?;
         drop(state);
         self.0
             .run(loc.account, Request::Body(id, loc, None), token, None)

@@ -34,6 +34,7 @@ function cancelSettings(event){event.preventDefault();leaveSettings()}
 $("config").oncancel=cancelSettings;
 function selectAccount(){
   edited=info($("which").value);
+  $("cacheStatus").textContent="";
   $("last").textContent=edited.last_refresh===null?"尚未同步":"最近同步 "+fmt(edited.last_refresh);
   $("mode").value=edited.route;
   $("proxy").value=edited.proxy;
@@ -92,6 +93,28 @@ async function commitSettings(remove){
 }
 $("apply").onclick=()=>commitSettings(false);
 $("remove").onclick=()=>commitSettings(true);
+$("clearBodies").onclick=async()=>{
+  const {account_id:id,version,address}=edited;
+  if(!await ask("清理本机正文缓存？",address+"\n将清除该账号所有文件夹的本地正文，离线时无法阅读或搜索这些正文。再次打开时会尝试联网下载。\n保留邮件列表、附件索引、草稿和发送记录，不影响服务器邮件。"))return;
+  if(readingBodies.has(id)){
+    $("cacheStatus").textContent="正在读取该账号的正文，请稍后再试。";
+    return;
+  }
+  const controls=[...$("config").querySelectorAll("input,button,select")].filter(el=>!el.disabled);
+  controls.forEach(el=>el.disabled=true);
+  $("config").oncancel=e=>e.preventDefault();
+  $("cacheStatus").textContent="正在清理…";
+  try{
+    const count=await invoke("clear_cached_bodies",{account:id,version});
+    $("cacheStatus").textContent=count?"已清理 "+count+" 封邮件的本地正文。":"该账号没有缓存正文。";
+    if(!account||account===id)await list();
+  }catch(e){
+    $("cacheStatus").textContent=e.code==="ROUTE_BLOCKED"?"正在下载正文，请稍后再试。":why(e);
+  }finally{
+    controls.forEach(el=>el.disabled=false);
+    $("config").oncancel=cancelSettings;
+  }
+};
 
 function showActions(m,el,reset=true){
   if(reset){

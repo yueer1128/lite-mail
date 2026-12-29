@@ -12,6 +12,7 @@ fn main() {
         "configure",
         "probe",
         "remove_account",
+        "clear_cached_bodies",
         "change_message",
         "batch_flags",
         "download_file",

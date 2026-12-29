@@ -17,6 +17,7 @@
     "allow-configure",
     "allow-probe",
     "allow-remove-account",
+    "allow-clear-cached-bodies",
     "allow-change-message",
     "allow-batch-flags",
     "allow-download-file",

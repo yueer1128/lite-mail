@@ -72,6 +72,8 @@ dialog::backdrop{background:#141a2555}form p{margin:10px 0 16px;line-height:1.7}
 #tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
 #tools button{padding:4px 7px;color:var(--ink)}#tools button:hover{background:var(--focus)}
 #trash,#remove,.error,#actionError{color:var(--accent)!important}
+#clearBodies,#cacheStatus{color:var(--accent);font-size:13px}
+#clearBodies{white-space:nowrap}
 #actionError:not(:empty),.error:not(:empty){padding:12px 0}
 #files button,.file{display:block;max-width:100%;margin-top:8px;background:var(--side);overflow-wrap:anywhere}
 dialog p,#probeResult{white-space:pre-line;overflow-wrap:anywhere;color:var(--muted);margin:12px 0;font-size:13px}

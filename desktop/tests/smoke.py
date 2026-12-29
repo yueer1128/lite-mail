@@ -120,7 +120,7 @@ def run(folder,empty=False,recovery=False):
                     js("$('add').click()")
                     visible('cancel','save')
                     js("$('cancel').click();$('settings').click()")
-                    visible('apply','probe','dismiss')
+                    visible('apply','probe','dismiss','clearBodies')
                     js("$('mode').value='socks5';$('mode').dispatchEvent(new Event('change'))")
                     visible('apply','probe','dismiss')
                     js("$('mode').value='direct';$('mode').dispatchEvent(new Event('change'));$('dismiss').click()")
@@ -433,6 +433,7 @@ def run(folder,empty=False,recovery=False):
                 (root/'.local/editor.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
             assert js("window.__TAURI__.core.invoke('inboxes').then(()=>false,()=>true)")
             assert js("window.__TAURI__.core.invoke('known_files',{term:''}).then(()=>false,()=>true)")
+            assert js("window.__TAURI__.core.invoke('clear_cached_bodies',{account:'1',version:'1'}).then(()=>false,()=>true)")
             js("""document.querySelector('#to').value='local@example.test';
                 document.querySelector('#subject').value='离线测试';
                 document.querySelector('#text').value='仅用于本机测试';
@@ -525,6 +526,28 @@ def run(folder,empty=False,recovery=False):
             js("document.querySelector('#cancel').click();document.querySelector('.row').click()")
             wait("document.querySelector('#text').textContent.startsWith('<img')")
             print('restore × 5 and subsequent IPC passed',flush=True)
+        if '--operations' in sys.argv:
+            js("$('all').click()")
+            wait("$('rows').childElementCount===50")
+            js("$('rows').firstElementChild.click()")
+            wait("$('text').textContent.startsWith('<img') && !readingBodies.size")
+            events.clear()
+            js("""$('settings').click();$('which').value='3';$('which').dispatchEvent(new Event('change'));
+                  $('clearBodies').click()""")
+            assert js("$('warning').textContent.includes('team3@example.test')")
+            js("$('no').click()")
+            wait("!$('confirm').open")
+            assert not events,events
+            js("$('clearBodies').click();$('yes').click()")
+            wait("$('cacheStatus').textContent.includes('已清理') && !$('clearBodies').disabled")
+            assert js("!$('text').textContent && !current && $('rows').childElementCount===50")
+            assert events.count('http://ipc.localhost/clear_cached_bodies')==1,events
+            assert not any(url.endswith(('/refresh','/body')) for url in events)
+            with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
+                assert db.execute('SELECT count(*) FROM bodies JOIN messages ON message=id WHERE account=3').fetchone()==(0,)
+                assert db.execute('SELECT count(*) FROM bodies WHERE message=4999').fetchone()==(1,)
+            js("$('dismiss').click()")
+            print('local body cleanup, cancellation and account isolation passed',flush=True)
         if '--idle' in sys.argv:
             js('0')
             events.clear()

@@ -167,6 +167,7 @@ async function list(append=false){
   }catch(e){if(seq===generation)$("notice").textContent=why(e)}
 }
 const pendingBodies=new Map();
+const readingBodies=new Map();
 function fetchBody(message){
   if(!pendingBodies.has(message)){
     const request=invoke("body",{message,download:true})
@@ -191,6 +192,8 @@ async function openBody(m,el,download=false){
   $("meta").textContent=address(m.account_id)+" · "+fmt(m.timestamp_s);
   $("text").textContent=download?"正在下载正文…":"正在读取本地缓存…";
   $("download").hidden=true;
+  const id=m.account_id;
+  readingBodies.set(id,(readingBodies.get(id)||0)+1);
   try{
     let data;
     if(!download){
@@ -215,6 +218,10 @@ async function openBody(m,el,download=false){
     $("text").textContent=e.code==="UNSUPPORTED"?"未能提取可阅读的文字，远程图片已阻止。":why(e);
     $("download").hidden=e.code!=="NOT_CACHED"&&!e.retryable;
     $("download").onclick=()=>openBody(m,current,true);
+  }finally{
+    const remaining=readingBodies.get(id)-1;
+    if(remaining)readingBodies.set(id,remaining);
+    else readingBodies.delete(id);
   }
 }
 async function sync(ids,target="INBOX"){

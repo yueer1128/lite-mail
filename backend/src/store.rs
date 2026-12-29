@@ -460,6 +460,19 @@ impl Store {
         .optional()?
         .ok_or(Error::Stale)
     }
+    pub fn clear_cached_bodies(&self, account: i64, version: i64) -> Result<usize> {
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        if Self::config(&tx, account)?.1 != version {
+            return Err(Error::AccountChanged);
+        }
+        let count = tx.execute(
+            "DELETE FROM bodies WHERE message IN (SELECT id FROM messages WHERE account=?)",
+            [account],
+        )?;
+        tx.commit()?;
+        Ok(count)
+    }
     pub fn body(&self, id: i64) -> Result<String> {
         self.lock()?
             .query_row("SELECT plain FROM bodies WHERE message=?", [id], |r| {

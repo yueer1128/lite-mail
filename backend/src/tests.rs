@@ -514,6 +514,85 @@ impl Server {
     }
 }
 #[tokio::test]
+async fn clear_bodies_is_local_scoped_and_preserves_drafts() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let (app, a) = s.backend(&f).await;
+    let db = &app.0.store;
+    let b = save(db, config(2));
+    for (account, folder) in [(a, "INBOX"), (a, "Archive"), (b, "INBOX")] {
+        let login = db.login(account).unwrap();
+        let mut data = page(7, 1);
+        if let Change::Page {
+            folders,
+            folder: name,
+            ..
+        } = &mut data
+        {
+            *folders = vec!["INBOX".into(), "Archive".into()];
+            *name = folder.into();
+        }
+        db.commit(&login, data, token()).unwrap();
+        let mid = app
+            .list_messages(Some(account), folder, None)
+            .await
+            .unwrap()[0]
+            .id;
+        let file = Attachment {
+            part: 1,
+            name: "note.txt".into(),
+            media_type: "text/plain".into(),
+            size: 5,
+        };
+        db.commit(
+            &login,
+            Change::Content(
+                mid,
+                Some("cached".into()),
+                vec![file],
+                ThreadHeaders::default(),
+            ),
+            token(),
+        )
+        .unwrap();
+    }
+    let mut draft = Draft::new();
+    draft.text = "keep me".into();
+    let key = app.save_draft(a, None, draft).await.unwrap();
+    assert_eq!(
+        app.clear_cached_bodies(a, 2).await,
+        Err(Error::AccountChanged)
+    );
+    let download = app
+        .0
+        .state
+        .lock()
+        .await
+        .body_writes
+        .entry(a)
+        .or_default()
+        .clone()
+        .try_read_owned()
+        .unwrap();
+    assert_eq!(app.clear_cached_bodies(a, 1).await, Err(Error::Blocked));
+    drop(download);
+    assert_eq!(app.clear_cached_bodies(a, 1).await.unwrap(), 2);
+    assert_eq!(app.clear_cached_bodies(a, 1).await.unwrap(), 0);
+    for folder in ["INBOX", "Archive"] {
+        let rows = app.list_messages(Some(a), folder, None).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(app.cached_body(rows[0].id).await, Err(Error::NotCached));
+        assert_eq!(app.cached_attachments(rows[0].id).await.unwrap().len(), 1);
+    }
+    let hits = app
+        .search_local(None, "INBOX", "cached", None)
+        .await
+        .unwrap();
+    assert_eq!(hits.messages.len(), 1);
+    assert_eq!(hits.messages[0].account, b);
+    assert_eq!(app.get_draft(key).await.unwrap().text, "keep me");
+}
+#[tokio::test]
 async fn batch_scoped_partial_confirmation() {
     let f = Temp::new();
     let s = Server::new().await;

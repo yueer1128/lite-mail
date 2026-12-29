@@ -79,7 +79,8 @@
 <dialog id="config">
 <h2>账号与连接</h2>
 <label>邮箱账号<select id="which"></select></label>
-<p id="last"></p>
+<div class="label"><p id="last"></p><button id="clearBodies">清理正文缓存</button></div>
+<div id="cacheStatus" role="status"></div>
 <label>连接方式<select id="mode"><option value="direct">直连</option><option value="socks5">SOCKS5 代理</option><option value="http_connect">HTTP CONNECT 代理</option></select></label>
 <label id="endpoint">代理 IP 和端口<input id="proxy" placeholder="127.0.0.1:1080"></label>
 <label id="renew">更换授权码<input type="password" autocomplete="new-password" id="secret" placeholder="留空保留原凭据"></label>

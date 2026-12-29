@@ -489,6 +489,12 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 
 本地模拟 IMAP 覆盖归档成功、配置过期、目录缺失或冲突、移动后源 UID 仍存在。WebView2 合成账号覆盖确认取消、失败后保留当前邮件和不同窗口尺寸下的按钮点击区域。未对真实邮箱执行移动。
 
+### 阶段 9 · 按账号清理本地正文
+
+主窗口通过 clear_cached_bodies 传入账号和配置版本。存储层在同一事务内核对版本，仅删除该账号所有文件夹对应的 bodies 记录，返回实际删除条数。下载正文时持有账号级共享锁，清理需要独占锁，发生冲突时返回忙碌提示。清理不访问邮件服务器，不修改信封、附件描述、草稿和发送记录，不执行 VACUUM 或物理擦除。
+
+临时数据库测试覆盖两个账号、多个文件夹、配置过期、下载冲突、重复清理、搜索结果及草稿与附件索引保留。WebView2 回归覆盖取消确认、清理后更新列表和阅读区、写信窗口权限隔离。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)
