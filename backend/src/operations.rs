@@ -86,6 +86,23 @@ impl State {
     }
 }
 impl Backend {
+    pub async fn contacts(&self, account: i64, version: i64) -> Result<Vec<(String, String)>> {
+        self.0
+            .local(move |db| db.contacts(account, version, None))
+            .await
+    }
+    /// An absent display name deletes the contact. An empty name stores just the address.
+    pub async fn update_contact(
+        &self,
+        account: i64,
+        version: i64,
+        email: String,
+        name: Option<String>,
+    ) -> Result<Vec<(String, String)>> {
+        self.0
+            .local(move |db| db.contacts(account, version, Some((email, name))))
+            .await
+    }
     /// Read a page of excerpts without fetching missing bodies or opening the vault.
     pub async fn cached_snippets(
         &self,

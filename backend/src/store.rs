@@ -42,7 +42,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=6 => {}
+            1..=7 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -70,6 +70,14 @@ impl Store {
         }
         if version < 6 {
             tx.execute_batch(include_str!("search.sql"))?;
+        }
+        if version < 7 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS contacts(
+             account INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+             email TEXT NOT NULL COLLATE NOCASE,name TEXT NOT NULL,PRIMARY KEY(account,email));
+             PRAGMA user_version=7;",
+            )?;
         }
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
@@ -182,6 +190,38 @@ impl Store {
             return Err(Error::AccountChanged);
         }
         Ok(c)
+    }
+    pub fn contacts(
+        &self,
+        account: i64,
+        version: i64,
+        edit: Option<(String, Option<String>)>,
+    ) -> Result<Vec<(String, String)>> {
+        let db = self.lock()?;
+        if Self::config(&db, account)?.1 != version {
+            return Err(Error::AccountChanged);
+        }
+        if let Some((email, name)) = edit {
+            if email.len() > 254
+                || !email.is_ascii()
+                || email.contains([';', ','])
+                || email.parse::<lettre::Address>().is_err()
+            {
+                return Err(Error::Invalid);
+            }
+            if let Some(name) = name {
+                if name.len() > 256 || name.contains(char::is_control) {
+                    return Err(Error::Invalid);
+                }
+                db.execute("INSERT INTO contacts VALUES(?,?,?) ON CONFLICT(account,email) DO UPDATE SET name=excluded.name",params![account,email,name])?;
+            } else {
+                db.execute(
+                    "DELETE FROM contacts WHERE account=? AND email=?",
+                    params![account, email],
+                )?;
+            }
+        }
+        Ok(db.prepare("SELECT email,name FROM contacts WHERE account=? ORDER BY name COLLATE NOCASE,email")?.query_map([account],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn change_route(&self, id: i64, version: i64, route: Route) -> Result<()> {
         if self.lock()?.execute(

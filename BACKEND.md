@@ -572,6 +572,10 @@ SQLite 版本 6 使用 FTS5 trigram 索引已缓存正文。首次升级扫描�
 
 从邮件头读取 Reply-To（缺省时使用 From）、To 和 Cc，排除当前发件账号并忽略大小写去重。密送地址不参与，引用关系保留，发送前可编辑。旧缓存缺少收件人信息时返回未缓存错误，不猜测名单。通过 43 项库测试、9 项回环测试、3 项桌面测试和构建。收信到回复测试覆盖跨账号、抄送去重和密送排除。
 
+### 阶段 19.2 · 本地通讯录和收件人补全
+
+写信窗口新增通讯录，可新增地址、修改姓名、删除和加入收件人。收件人、抄送和密送框使用当前发件账号的本地建议，最多显示 20 项。切换发件人时替换名单，不自动收集邮件地址。数据库版本 7，移除账号时级联删除。通过 44 项库测试、9 项回环测试、3 项桌面测试和构建，覆盖重启、账号隔离、错误地址及大小写去重。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

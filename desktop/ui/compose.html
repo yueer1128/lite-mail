@@ -5,7 +5,13 @@
 <link rel="stylesheet" href="mail.css"><link rel="stylesheet" href="compose.css">
 <script src="theme.js"></script><script defer src="compose.js"></script></head>
 <body>
-<header><h1>写邮件</h1><button id="attach">添加附件</button><button id="save">存草稿</button><button id="discard">丢弃</button></header>
+<header><h1>写邮件</h1><button id="book">通讯录</button><button id="attach">添加附件</button><button id="save">存草稿</button><button id="discard">丢弃</button></header>
+<datalist id="suggestions"></datalist>
+<dialog id="contacts"><h2>本地通讯录</h2><p id="bookOwner"></p>
+<label>联系人<select id="people"></select></label>
+<label>邮箱地址<input type="email" id="contactEmail" maxlength="254"></label>
+<label>姓名（可选）<input id="contactName" maxlength="80"></label>
+<p id="bookResult" role="status"></p><div class="actions"><button id="bookClose">关闭</button><button id="contactRemove">删除</button><button id="contactSave">保存</button><button class="primary" id="contactUse">加入收件人</button></div></dialog>
 <div id="fields">
 <label>发件人<span id="from"></span><select hidden aria-label="切换发件邮箱" id="switch"></select></label>
 <label>收件人<input id="to" placeholder="多个邮箱用逗号分隔" autocomplete="off"><button id="extra">抄送 / 密送</button></label>

@@ -328,6 +328,7 @@ fn main() {
             editor::drafts,
             editor::compose,
             editor::editor_data,
+            editor::update_contact,
             editor::save_editor,
             editor::edit_file,
             editor::submit_editor,

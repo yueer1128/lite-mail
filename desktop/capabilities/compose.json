@@ -6,6 +6,7 @@
   ],
   "permissions": [
     "allow-editor-data",
+    "allow-update-contact",
     "allow-save-editor",
     "allow-edit-file",
     "allow-submit-editor",

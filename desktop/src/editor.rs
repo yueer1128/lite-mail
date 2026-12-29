@@ -174,6 +174,7 @@ pub async fn compose(handle: AppHandle, app: State<'_, Desktop>, start: Start) -
 }
 #[derive(Serialize)]
 pub struct Data {
+    contacts: Vec<(String, String)>,
     identities: Vec<(String, String, String)>,
     address: String,
     to: Vec<String>,
@@ -210,6 +211,20 @@ impl Editor {
     }
 }
 #[tauri::command]
+pub async fn update_contact(
+    app: State<'_, Desktop>,
+    email: String,
+    name: Option<String>,
+) -> Reply<Vec<(String, String)>> {
+    let guard = app.editor.lock().await;
+    let e = guard.as_ref().ok_or(Error::Stale)?;
+    e.editable()?;
+    Ok(app
+        .backend
+        .update_contact(e.account, e.version, email, name)
+        .await?)
+}
+#[tauri::command]
 pub async fn editor_data(app: State<'_, Desktop>) -> Reply<Data> {
     let guard = app.editor.lock().await;
     let e = guard.as_ref().ok_or(Error::Stale)?;
@@ -226,6 +241,7 @@ pub async fn editor_data(app: State<'_, Desktop>) -> Reply<Data> {
         vec![]
     };
     Ok(Data {
+        contacts: app.backend.contacts(e.account, e.version).await?,
         identities,
         address: e.address.clone(),
         to: d.to.clone(),

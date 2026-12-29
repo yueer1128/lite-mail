@@ -22,6 +22,7 @@ fn main() {
         "drafts",
         "compose",
         "editor_data",
+        "update_contact",
         "save_editor",
         "edit_file",
         "submit_editor",

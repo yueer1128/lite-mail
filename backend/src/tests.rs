@@ -1897,7 +1897,31 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        6
+        7
+    );
+}
+
+#[test]
+fn contacts_are_private_to_the_sender() {
+    let f = Temp::new();
+    let db = f.db();
+    let a = save(&db, config(1));
+    let b = save(&db, config(2));
+    let change = |email: &str, name: Option<&str>| {
+        db.contacts(a, 1, Some((email.into(), name.map(str::to_owned))))
+    };
+    assert_eq!(change("bad", Some("x")), Err(Error::Invalid));
+    change("a@example.test", Some("小王")).unwrap();
+    assert_eq!(change("A@example.test", Some("王")).unwrap().len(), 1);
+    assert!(db.contacts(b, 1, None).unwrap().is_empty());
+    assert_eq!(db.contacts(a, 2, None), Err(Error::AccountChanged));
+    drop(db);
+    let db = f.db();
+    assert_eq!(db.contacts(a, 1, None).unwrap()[0].1, "王");
+    assert!(
+        db.contacts(a, 1, Some(("a@example.test".into(), None)))
+            .unwrap()
+            .is_empty()
     );
 }
 

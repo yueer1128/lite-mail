@@ -6,7 +6,7 @@ let seq=0,stored=0,timer,saved=false,locked=false,busy=false,ime=false,loaded=fa
 let queue=Promise.resolve();
 function controls(){
   const blocked=!loaded||busy||locked;
-  for(const id of [...inputs,"send","save","attach","switch"])$(id).disabled=blocked;
+  for(const id of [...inputs,"send","save","attach","switch","book"])$(id).disabled=blocked;
   for(const button of $("attachments").children)button.disabled=blocked;
   $("discard").disabled=busy||!loaded||(!saved&&locked);
   $("close").disabled=busy;
@@ -135,6 +135,7 @@ for(const id of inputs)$(id).oninput=changed;
 document.addEventListener("compositionstart",()=>{ime=true;clearTimeout(timer)});
 document.addEventListener("compositionend",()=>{ime=false;changed()});
 document.addEventListener("keydown",e=>{
+  if(document.querySelector("dialog[open]"))return;
   if(ime||e.isComposing||e.keyCode===229||!e.ctrlKey||busy||locked||!loaded)return;
   if(e.key.toLowerCase()==="s"){e.preventDefault();flush(true)}
   if(e.key==="Enter"){e.preventDefault();send()}
@@ -159,6 +160,8 @@ controls();
 })();
 
 function identities(data){
+  contacts=data.contacts;
+  $("suggestions").replaceChildren();
   $("from").textContent=data.address;
   const el=$("switch");
   el.hidden=!data.identities.length;
@@ -169,6 +172,57 @@ function identities(data){
     el.append(option);
   }
 }
+let contacts=[];
+for(const id of ["to","cc","bcc"]){
+  const field=$(id);
+  field.setAttribute("list","suggestions");
+  const suggest=()=>{
+    const value=field.value;
+    const tail=value.split(/[,;，；]/).pop();
+    const prefix=value.slice(0,value.length-tail.length);
+    const key=tail.trim().toLowerCase();
+    const matches=contacts.filter(([email,name])=>(email+" "+name).toLowerCase().includes(key)).slice(0,20);
+    $("suggestions").replaceChildren(...matches.map(([email,name])=>new Option(name,prefix+(prefix?" ":"")+email)));
+  };
+  field.addEventListener("focus",suggest);
+  field.addEventListener("input",suggest);
+}
+function showContacts(index=0){
+  $("people").replaceChildren(new Option("新建联系人",""),...contacts.map(([email,name])=>new Option(name?name+" · "+email:email,email)));
+  $("people").selectedIndex=index;
+  $("people").onchange();
+}
+$("people").onchange=()=>{
+  const person=contacts[$("people").selectedIndex-1];
+  [$("contactEmail").value,$("contactName").value]=person||["",""];
+  $("contactEmail").readOnly=!!person;
+  $("contactRemove").disabled=$("contactUse").disabled=!person;
+  $("bookResult").textContent="";
+};
+$("book").onclick=()=>{
+  $("bookOwner").textContent=$("from").textContent;
+  showContacts();
+  $("contacts").showModal();
+};
+$("bookClose").onclick=()=>$("contacts").close();
+$("contactUse").onclick=()=>{
+  const list=snapshot().to,email=$("people").value;
+  if(!list.some(a=>a.toLowerCase()===email.toLowerCase()))list.push(email);
+  $("to").value=list.join(", ");
+  $("contacts").close();
+  changed();
+};
+async function editContact(remove){
+  const email=$("contactEmail").value.trim();
+  if(remove&&!await ask("删除联系人？",email))return;
+  try{
+    contacts=await invoke("update_contact",{email,name:remove?null:$("contactName").value.trim()});
+    showContacts(1+contacts.findIndex(([a])=>a.toLowerCase()===email.toLowerCase()));
+    $("bookResult").textContent=remove?"已删除":"已保存";
+  }catch(e){$("bookResult").textContent=e.message||"请检查邮箱地址。"}
+}
+$("contactRemove").onclick=()=>editContact(true);
+$("contactSave").onclick=()=>editContact(false);
 $("switch").onchange=async()=>{
   const opt=$("switch").selectedOptions[0];
   if(!opt.value||busy||locked)return;
