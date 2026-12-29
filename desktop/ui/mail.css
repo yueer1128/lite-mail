@@ -70,6 +70,14 @@ dialog p,#probeResult{white-space:pre-line;overflow-wrap:anywhere;color:var(--mu
 #entries small{display:block;color:var(--muted);margin-top:5px}
 #entries{max-height:54vh;overflow:auto}
 #library{width:min(560px,96vw)}
+#fileCenter{text-align:left;padding-left:12px}
+#fileDialog{width:min(660px,96vw)}
+#fileList{max-height:min(480px,50vh);overflow:auto}
+.entry{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 12px;border-bottom:1px solid var(--line);padding:13px 4px;overflow-wrap:anywhere}
+.entry small{grid-column:1;color:var(--muted);font-size:12px}
+.entry button{grid-area:1/2/4/3;background:var(--side);color:var(--accent)}
+.entry .error{grid-column:1/-1}
+#fileNext{margin-right:auto}
 #remove{margin-right:auto}.actions{gap:6px}
 footer button{padding:4px 6px}
 @media(max-width:1110px){main header{height:auto;min-height:66px;padding:8px;gap:4px}#tools{gap:0}#tools button{padding:4px}}

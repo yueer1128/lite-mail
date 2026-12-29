@@ -475,6 +475,12 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 
 后端 26 项单元、9 项回环、桌面 3 项测试通过。WebView2 合成邮箱覆盖独立配置、错误间隔拒绝、启动检查失败、模拟来信提示和阅读保持。未对真实邮箱开启定时任务，未实测长时间轮询或系统任务栏闪烁效果。
 
+### 阶段 7 · 附件中心
+
+主窗口从本地已识别的附件记录按账号或统一查询，可按文件名、主题和发件人搜索。按时间、邮件 ID 和部件号倒序分页，取 51 条用于判断是否有下一页。仅返回描述信息。另存复用原有系统文件选择器、分阶段写入和禁止覆盖的保存逻辑。没有后台扫描、自动下载、预览或打开操作。
+
+后端 27 项单元测试、9 项回环测试、桌面 3 项测试与 WebView2 回归通过。合成数据覆盖 53 个附件跨页、中文及百分号字面搜索、账号隔离、移除后清理和写信窗口权限。查看、翻页和搜索只观察到三次 known_files 请求，没有触发下载。真实文件选择器交互仍未复测。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

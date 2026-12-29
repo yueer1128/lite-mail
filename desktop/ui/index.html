@@ -11,6 +11,7 @@
 <button class="primary" id="write" disabled>✎　写邮件</button>
 <button id="all" aria-pressed="true"><svg viewBox="0 0 24 24" width="18" aria-hidden="true"><path d="M3 13L7 5H17L21 13V19H3Z M3 13H9L10 15H14L15 13H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>所有收件箱</button>
 <button id="drafts" disabled>草稿与发送记录</button>
+<button id="fileCenter" disabled>附件中心</button>
 <div class="label">邮箱账号<button id="add" title="添加邮箱" aria-label="添加邮箱">＋</button></div>
 <nav id="accounts"></nav>
 <button id="automatic" disabled>自动收信</button>
@@ -52,6 +53,14 @@
 <div id="problem" role="alert"></div>
 <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="save">保存并同步</button></div>
 </form>
+</dialog>
+<dialog id="fileDialog">
+<h2>附件中心</h2>
+<p id="fileScope"></p>
+<input type="search" id="fileSearch" aria-label="搜索附件" placeholder="搜索文件名、主题或发件人" maxlength="256">
+<p id="fileInfo" role="status"></p>
+<div id="fileList"></div>
+<div class="actions"><button id="fileNext" hidden>加载更多</button><button id="fileDone">关闭</button></div>
 </dialog>
 <dialog id="schedule">
 <h2>自动收信</h2>

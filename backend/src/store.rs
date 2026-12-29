@@ -388,6 +388,37 @@ impl Store {
         )?
         .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn known_files(
+        &self,
+        account: Option<i64>,
+        term: String,
+        before: Option<(i64, i64, u32)>,
+    ) -> Result<Vec<FileEntry>> {
+        let db = self.lock()?;
+        let mut q = db.prepare(
+            "SELECT m.account,m.id,a.part,a.name,a.size,m.subject,m.sender,m.folder,m.stamp
+           FROM attachments a JOIN messages m ON m.id=a.message
+           WHERE (?1 IS NULL OR m.account=?1) AND (m.stamp,m.id,a.part)<(?2,?3,?4)
+           AND (?5='' OR instr(lower(a.name),lower(?5))>0 OR instr(lower(m.subject),lower(?5))>0
+              OR instr(lower(m.sender),lower(?5))>0)
+           ORDER BY m.stamp DESC,m.id DESC,a.part DESC LIMIT 51",
+        )?;
+        let (stamp, id, part) = before.unwrap_or((i64::MAX, i64::MAX, u32::MAX));
+        Ok(q.query_map(params![account, stamp, id, part, term], |r| {
+            Ok(FileEntry {
+                account: r.get::<_, i64>(0)?.to_string(),
+                message: r.get::<_, i64>(1)?.to_string(),
+                part: r.get(2)?,
+                name: r.get(3)?,
+                size: r.get(4)?,
+                subject: r.get(5)?,
+                sender: r.get(6)?,
+                folder: r.get(7)?,
+                stamp: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
     pub fn parts(&self, id: i64) -> Result<Option<Vec<Attachment>>> {
         let db = self.lock()?;
         if !db

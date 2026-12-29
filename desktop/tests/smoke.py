@@ -214,6 +214,22 @@ def run(folder,empty=False,recovery=False):
         print('preview requests',events,flush=True)
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
         assert events==['http://ipc.localhost/body']
+        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db,db:
+            db.execute("INSERT INTO inspected VALUES(5001)")
+            db.executemany("INSERT INTO attachments VALUES(5001,?,?,'text/plain',1024)",
+                           [(i,f'附件_{i}%.txt') for i in range(1,54)])
+        events.clear()
+        js("$('fileCenter').click()")
+        wait("$('fileList').childElementCount===50 && !$('fileNext').hidden")
+        js("$('fileNext').click()")
+        wait("$('fileList').childElementCount===53 && $('fileNext').hidden")
+        js("$('fileSearch').value='附件_1%';$('fileSearch').dispatchEvent(new InputEvent('input'))")
+        wait("$('fileList').childElementCount===1")
+        assert js("$('fileList').textContent.includes('已发送') && $('fileList').textContent.includes('附件_1%.txt')")
+        assert events==['http://ipc.localhost/known_files']*3,events
+        js("$('fileDone').click()")
+        wait("!$('fileList').childElementCount")
+        print('attachment index pagination, local search and no automatic download passed',flush=True)
         if '--layout' in sys.argv:
             layout_check()
         assert js("window.__TAURI__.core.invoke('plugin:window|close').then(()=>false,()=>true)")
@@ -382,6 +398,7 @@ def run(folder,empty=False,recovery=False):
             if '--screenshot' in sys.argv:
                 (root/'.local/editor.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
             assert js("window.__TAURI__.core.invoke('inboxes').then(()=>false,()=>true)")
+            assert js("window.__TAURI__.core.invoke('known_files',{term:''}).then(()=>false,()=>true)")
             js("""document.querySelector('#to').value='local@example.test';
                 document.querySelector('#subject').value='离线测试';
                 document.querySelector('#text').value='仅用于本机测试';

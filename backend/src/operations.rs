@@ -37,6 +37,18 @@ pub struct Attachment {
     pub media_type: String,
     pub size: u64,
 }
+#[derive(serde::Serialize)]
+pub struct FileEntry {
+    pub account: String,
+    pub message: String,
+    pub part: u32,
+    pub name: String,
+    pub size: u64,
+    pub subject: String,
+    pub sender: String,
+    pub folder: String,
+    pub stamp: i64,
+}
 
 /// A trusted picker supplies a staged writer. Drop must discard uncommitted data.
 pub trait SaveTarget: Write + Send + 'static {
@@ -65,6 +77,20 @@ impl State {
     }
 }
 impl Backend {
+    /// Only known descriptors are searched. This never requests a body or opens the vault.
+    pub async fn known_files(
+        &self,
+        account: Option<i64>,
+        term: String,
+        before: Option<(i64, i64, u32)>,
+    ) -> Result<Vec<FileEntry>> {
+        if term.len() > 1024 || term.contains('\0') {
+            return Err(Error::Invalid);
+        }
+        self.0
+            .local(move |db| db.known_files(account, term, before))
+            .await
+    }
     /// An empty term lists the local folder. Unified queries cover INBOX only.
     pub async fn search_local(
         &self,

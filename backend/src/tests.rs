@@ -864,6 +864,64 @@ impl SaveTarget for Staged {
     }
 }
 #[tokio::test]
+async fn file_index_is_local_literal_and_stable() {
+    let f = Temp::new();
+    let server = Server::new().await;
+    let (app, a) = server.backend(&f).await;
+    let b = save(&app.0.store, config(2));
+    for account in [a, b] {
+        let db = &app.0.store;
+        let login = db.login(account).unwrap();
+        db.commit(&login, page(1, 1), token()).unwrap();
+        let mid = app
+            .list_messages(Some(account), "INBOX", None)
+            .await
+            .unwrap()[0]
+            .id;
+        let files = (1..=55)
+            .map(|part| Attachment {
+                part,
+                name: format!("附件_{part}%.TXT"),
+                media_type: "text/plain".into(),
+                size: 3,
+            })
+            .collect();
+        db.commit(
+            &login,
+            Change::Content(mid, None, files, ThreadHeaders::default()),
+            token(),
+        )
+        .unwrap();
+    }
+    let first = app
+        .known_files(Some(a), "%.txt".into(), None)
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 51);
+    let last = &first[49];
+    let cursor = Some((last.stamp, last.message.parse().unwrap(), last.part));
+    let tail = app
+        .known_files(Some(a), "%.txt".into(), cursor)
+        .await
+        .unwrap();
+    assert_eq!(tail.len(), 5);
+    assert_eq!(tail[0].part, 5);
+    assert!(
+        app.known_files(None, "附件_1%".into(), None)
+            .await
+            .unwrap()
+            .len()
+            == 2
+    );
+    app.remove_account(a).await.unwrap();
+    assert!(
+        app.known_files(Some(a), String::new(), None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+#[tokio::test]
 async fn empty_body_keeps_attachment_access() {
     let f = Temp::new();
     let s = Server::new().await;

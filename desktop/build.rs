@@ -2,6 +2,7 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "inboxes",
         "schedule",
+        "known_files",
         "folders",
         "older",
         "messages",

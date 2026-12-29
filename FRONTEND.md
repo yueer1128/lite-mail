@@ -135,6 +135,7 @@
 |---|---|---|
 | inboxes | 无 | 本地账号、版本、路由类型、最近成功时间、缓存总数与未读数。不取凭据 |
 | schedule | account、minutes、startup、notify | 主窗口按账号替换定时任务。0 关闭周期，startup 仅在本次调用时立即检查，notify 允许请求任务栏提醒 |
+| known_files | account、term、before | 仅主窗口查询已识别附件的本地描述。按时间、邮件 ID 和部件号翻页，前 50 条展示，第 51 条用于判断下一页 |
 | folders | account | 已发现文件夹、本地缓存数、未读数与同步时间 |
 | older | account、version、folder | 按最小 UID 向前同步一页，返回锚点之前的邮件数 |
 | messages | account、folder、term、filter、before | 默认 INBOX，账号为空时仅统一查询 INBOX。filter 支持 all（默认）、unread、starred。返回 items、next、envelopes、cached_bodies。最多保留 64 个游标，切换筛选时重新查第一页 |
@@ -179,7 +180,7 @@
 | P1 | get_message_detail / save_attachment | 邮件 ID → 地址明细、文本、附件描述、阻断原因。保存另传部件 ID 和受信文件选择器授予的目标句柄 |
 | P1 | save_draft / get_draft / list_drafts | 草稿 ID、期望版本、身份、收件人、主题、正文、附件引用 → 版本与保存时间。旧版本拒绝覆盖 |
 | P1 | submit_draft / get_send_status | 草稿 ID、版本、操作 ID → sending、accepted、failed 或 unknown，必要时按收件人反馈。重启可查，同一操作 ID 不重复投递 |
-| P2 | OAuth、HTML、附件中心、归档、批量操作 | 分别确认服务商和安全边界再启用。不可用的图标不留空点击行为 |
+| P2 | OAuth、HTML、归档、批量操作 | 分别确认服务商和安全边界再启用。不可用的图标不留空点击行为 |
 
 **事件约定**　适配层可先将 watch 结果转成 sync_state_changed 与 messages_changed。发送和认证完成后增加 send_state_changed、account_auth_required。载荷只需 account_id、作用范围、配置版本、必要对象 ID 和脱敏状态。订阅恢复时主动拉取快照。正文、令牌、草稿、敏感地址不进入全局事件或调试日志。
 

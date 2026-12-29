@@ -95,6 +95,22 @@ struct Page {
     cached_bodies: u64,
 }
 #[tauri::command]
+async fn known_files(
+    app: State<'_, Desktop>,
+    account: Option<String>,
+    term: String,
+    before: Option<(i64, String, u32)>,
+) -> Reply<Vec<lite_mail::FileEntry>> {
+    let before = match before {
+        Some((stamp, message, part)) => Some((stamp, id(&message)?, part)),
+        None => None,
+    };
+    Ok(app
+        .backend
+        .known_files(account.as_deref().map(id).transpose()?, term, before)
+        .await?)
+}
+#[tauri::command]
 async fn folders(app: State<'_, Desktop>, account: String) -> Reply<Vec<lite_mail::FolderSummary>> {
     Ok(app.backend.folder_summaries(id(&account)?).await?)
 }
@@ -268,6 +284,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             inboxes,
             automatic::schedule,
+            known_files,
             folders,
             older,
             messages,

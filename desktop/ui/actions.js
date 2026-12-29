@@ -207,3 +207,62 @@ document.addEventListener("keydown",e=>{
     e.preventDefault();clearTimeout(timer);$("search").value="";list();
   }
 });
+
+// The attachment index contains metadata only. Download still requires a native picker.
+(()=>{
+  const panel=$("fileDialog"), search=$("fileSearch"), entries=$("fileList");
+  let seq=0, cursor=null, pending, scope=null;
+  function entry(file){
+    const row=node("div","entry","");
+    const size=file.size<1024?file.size+" B":file.size<1048576?
+      Math.ceil(file.size/1024)+" KiB":(file.size/1048576).toFixed(1)+" MiB";
+    const save=node("button","","另存为");
+    const error=node("small","error","");
+    row.append(node("strong","",file.name+" · "+size),
+      node("small","",(file.subject||"无主题")+" · "+(file.sender||"未知发件人")),
+      node("small","",address(file.account)+" / "+folderLabel(file.folder)+" · "+fmt(file.stamp)),save,error);
+    save.onclick=async()=>{
+      save.disabled=true;
+      error.textContent="";
+      try{
+        await invoke("download_file",{message:file.message,part:file.part});
+        save.textContent="已保存";
+      }catch(e){if(e.code!=="CANCELLED")error.textContent=why(e)}
+      finally{save.disabled=false}
+    };
+    return row;
+  }
+  async function load(append=false){
+    const ticket=++seq;
+    $("fileNext").hidden=true;
+    if(!append){cursor=null;entries.replaceChildren();entries.scrollTop=0}
+    $("fileInfo").textContent="正在查询本地附件信息…";
+    try{
+      const data=await invoke("known_files",{account:scope,term:search.value.trim(),before:cursor});
+      if(ticket!==seq||!panel.open)return;
+      const batch=data.slice(0,50),last=batch.at(-1);
+      entries.append(...batch.map(entry));
+      cursor=data.length>50?[last.stamp,last.message,last.part]:null;
+      $("fileNext").hidden=!cursor;
+      $("fileInfo").textContent=entries.childElementCount?
+        "已列出 "+entries.childElementCount+" 个附件 · 另存时联网下载":"没有匹配的附件。打开邮件后会记录附件信息。";
+    }catch(e){if(seq===ticket)$("fileInfo").textContent=why(e)}
+  }
+  $("fileCenter").onclick=()=>{
+    scope=account;
+    $("fileScope").textContent=(address(scope)||"所有账号")+" · 所有文件夹 · 仅包含已识别的附件";
+    search.value="";
+    panel.showModal();
+    search.focus();
+    load();
+  };
+  search.oninput=e=>{
+    seq++;
+    clearTimeout(pending);
+    $("fileNext").hidden=true;
+    if(!e.isComposing)pending=setTimeout(()=>load(),180);
+  };
+  $("fileNext").onclick=()=>load(true);
+  $("fileDone").onclick=()=>panel.close();
+  panel.onclose=()=>{seq++;clearTimeout(pending);entries.replaceChildren();search.value=""};
+})();
