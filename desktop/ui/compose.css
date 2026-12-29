@@ -1,0 +1,14 @@
+body{display:flex;flex-direction:column;padding:0 22px}
+header{height:56px;padding:0;border-bottom:1px solid var(--line)}
+h1{margin-right:auto}
+#discard{color:var(--accent)}
+#fields label{margin:0;display:grid;grid-template-columns:68px 1fr auto;align-items:center;color:var(--muted);border-bottom:1px solid var(--line);min-height:44px}
+input,#from{padding:9px 5px;background:transparent;color:var(--ink);overflow-wrap:anywhere}
+textarea{min-height:90px;flex:1;background:transparent;font:16px/1.7 "Segoe UI","Microsoft YaHei",sans-serif;resize:none;border:none;color:inherit;padding:15px 3px}
+#attachments,#result{max-height:18vh;overflow:auto;white-space:pre-line;overflow-wrap:anywhere}
+#attachments button{background:var(--side);margin:0 10px 6px 0}
+#result:not(:empty){padding:10px;background:var(--side);border-radius:6px;margin-bottom:12px}
+footer{padding:12px 0}
+#status{margin-right:auto}#send{min-width:100px}
+
+#switch{width:172px;font-size:13px;margin:0}#fields label{grid-template-columns:68px minmax(0,1fr) auto}

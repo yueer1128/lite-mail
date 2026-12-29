@@ -157,6 +157,23 @@ impl Store {
         c.validate()?;
         Ok((c, v, key))
     }
+    pub fn checked_config(&self, id: i64, version: i64) -> Result<Config> {
+        let (c, v, _) = Self::config(&*self.lock()?, id)?;
+        if v != version {
+            return Err(Error::AccountChanged);
+        }
+        Ok(c)
+    }
+    pub fn change_route(&self, id: i64, version: i64, route: Route) -> Result<()> {
+        if self.lock()?.execute(
+            "UPDATE accounts SET route=?,version=version+1 WHERE id=? AND version=?",
+            params![encode(route), id, version],
+        )? != 1
+        {
+            return Err(Error::AccountChanged);
+        }
+        Ok(())
+    }
     pub fn accounts(&self) -> Result<Vec<Account>> {
         let db = self.lock()?;
         let mut q = db.prepare("SELECT id FROM accounts ORDER BY id")?;

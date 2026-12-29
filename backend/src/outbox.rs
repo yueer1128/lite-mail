@@ -12,7 +12,7 @@ pub struct DraftKey {
     pub revision: i64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub(crate) struct ThreadHeaders {
     pub reply_to: Option<String>,
     parent: Option<String>,
@@ -52,11 +52,12 @@ impl ThreadHeaders {
         }
     }
 }
+#[derive(Clone)]
 pub struct DraftFile {
     pub name: String,
     pub bytes: Vec<u8>,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Draft {
     #[serde(skip)]
     pub(crate) owner: Option<i64>,
@@ -281,6 +282,9 @@ impl Backend {
             .local(move |db| db.save_draft(account, previous, draft))
             .await
     }
+    pub async fn draft_titles(&self, account: i64) -> Result<Vec<(DraftKey, String)>> {
+        self.0.local(move |db| db.draft_titles(account)).await
+    }
     pub async fn list_drafts(&self, account: i64) -> Result<Vec<DraftKey>> {
         self.0.local(move |db| db.drafts(account)).await
     }
@@ -325,6 +329,14 @@ impl Backend {
     }
     /// Once the send is registered, dropping the caller cannot interrupt result persistence.
     pub async fn submit_draft(&self, key: DraftKey, operation: String) -> Result<SendReport> {
+        self.submit_versioned(key, operation, None).await
+    }
+    pub async fn submit_versioned(
+        &self,
+        key: DraftKey,
+        operation: String,
+        version: Option<i64>,
+    ) -> Result<SendReport> {
         if operation.is_empty()
             || operation.len() > 128
             || !operation
@@ -333,7 +345,14 @@ impl Backend {
         {
             return Err(Error::Invalid);
         }
-        let mut cancel = self.0.state.lock().await.send_token(key.account)?;
+        let mut state = self.0.state.lock().await;
+        if let Some(version) = version {
+            self.0
+                .local(move |db| db.checked_config(key.account, version))
+                .await?;
+        }
+        let mut cancel = state.send_token(key.account)?;
+        drop(state);
         let core = self.0.clone();
         tokio::spawn(async move {
             // Bound MIME buffers as well as sockets, including queued submissions.

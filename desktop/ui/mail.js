@@ -24,6 +24,7 @@ system.onchange=applyTheme;
 applyTheme();
 function showEmpty(title, guide){
   current=null;
+  $("tools").hidden=true;
   reading++;
   document.body.classList.remove("reading");
   article.hidden=true;
@@ -48,6 +49,7 @@ function renderAccounts(){
   $("scope").textContent=address(account)||"所有收件箱";
   $("refresh").disabled=busy||!accounts.length;
   $("search").disabled=!accounts.length;
+  for(const key of ["settings","write","drafts"])$(key).disabled=!accounts.length;
 }
 function choose(id){
   clearTimeout(timer);
@@ -86,7 +88,7 @@ async function list(append=false){
   try{
     const page=await invoke("messages",{account,term,before:next});
     if(seq!==generation)return;
-    $("coverage").textContent="本地 "+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
+    $("coverage").textContent=(term?"仅搜索本地缓存 · ":"本地 ")+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
     const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
     for(const item of page.items)if(!seen.has(item.id))$("rows").append(row(item));
     next=page.next;
@@ -100,6 +102,7 @@ async function list(append=false){
 }
 async function openBody(m,el,download){
   const seq=++reading;
+  showActions(m,el);
   current?.removeAttribute("aria-current");
   current=el;
   el.setAttribute("aria-current","true");
@@ -113,8 +116,8 @@ async function openBody(m,el,download){
   $("text").textContent=download?"正在下载正文…":"正在读取本地缓存…";
   $("download").hidden=true;
   try{
-    const text=await invoke("body",{message:m.id,download});
-    if(seq===reading)$("text").textContent=text;
+    const data=await invoke("body",{message:m.id,download});
+    if(seq===reading){$("text").textContent=data.text;showFiles(m,data.files);}
   }catch(e){
     if(seq!==reading)return;
     $("text").textContent=e.code==="UNSUPPORTED"?"没有可安全显示的纯文本正文。":why(e);
@@ -146,7 +149,9 @@ $("back").onclick=()=>document.body.classList.remove("reading");
 $("all").onclick=()=>choose(null);
 $("search").oninput=e=>{
   clearTimeout(timer);
-  if(!e.isComposing)timer=setTimeout(()=>list(),180);
+  generation++;
+  $("more").hidden=true;
+  if(!e.isComposing&&!composing)timer=setTimeout(()=>list(),180);
 };
 $("add").onclick=$("start").onclick=()=>{if(!busy)dialog.showModal()};
 $("cancel").onclick=()=>dialog.close();

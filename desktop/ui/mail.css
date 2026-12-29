@@ -47,3 +47,19 @@ dialog::backdrop{background:#141a2555}form p{margin:10px 0 16px;line-height:1.7}
 #back{display:none}
 @media(max-width:980px){body{grid-template-columns:190px 1fr}main,body.reading section{display:none}body.reading main{display:flex}#back{display:block;margin-right:auto}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+#write{margin:0 0 14px}#drafts{text-align:left;padding-left:12px}
+#tools{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
+#tools button{padding:4px 7px;color:var(--ink)}#tools button:hover{background:var(--focus)}
+#trash,#remove,.error,#actionError{color:var(--accent)!important}
+#actionError:not(:empty),.error:not(:empty){padding:12px 0}
+#files button,.file{display:block;max-width:100%;margin-top:8px;background:var(--side);overflow-wrap:anywhere}
+dialog p,#probeResult{white-space:pre-line;overflow-wrap:anywhere;color:var(--muted);margin:12px 0;font-size:13px}
+#probeResult{background:var(--side);padding:12px;border-radius:6px;line-height:1.9}
+#senders button,#entries button,#entries .record{display:block;width:100%;text-align:left;padding:13px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-line}
+#entries small{display:block;color:var(--muted);margin-top:5px}
+#entries{max-height:54vh;overflow:auto}
+#library{width:min(560px,96vw)}
+#remove{margin-right:auto}.actions{gap:6px}
+footer button{padding:4px 6px}
+@media(max-width:1110px){main header{height:auto;min-height:66px;padding:8px;gap:4px}#tools{gap:0}#tools button{padding:4px}}

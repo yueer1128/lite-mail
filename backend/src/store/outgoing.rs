@@ -25,6 +25,44 @@ impl Store {
         })?
         .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn move_unsent_draft(&self, key: DraftKey, account: i64, version: i64) -> Result<DraftKey> {
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        if Self::config(&tx, account)?.1 != version {
+            return Err(Error::AccountChanged);
+        }
+        if tx.execute(
+            "UPDATE drafts SET account=?, revision=revision+1
+             WHERE id=? AND account=? AND revision=?
+               AND json_extract(content,'$.thread') IS NULL
+               AND NOT EXISTS(SELECT 1 FROM outbox WHERE draft=drafts.id)",
+            params![account, key.id, key.account, key.revision],
+        )? != 1
+        {
+            return Err(Error::DraftConflict);
+        }
+        tx.commit()?;
+        Ok(DraftKey {
+            account,
+            revision: key.revision + 1,
+            ..key
+        })
+    }
+    pub fn draft_titles(&self, account: i64) -> Result<Vec<(DraftKey, String)>> {
+        let db = self.lock()?;
+        let mut q=db.prepare("SELECT id,revision,json_extract(content,'$.subject') FROM drafts WHERE account=? ORDER BY id DESC")?;
+        Ok(q.query_map([account], |r| {
+            Ok((
+                DraftKey {
+                    account,
+                    id: r.get(0)?,
+                    revision: r.get(1)?,
+                },
+                r.get(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
     pub fn drafts(&self, account: i64) -> Result<Vec<DraftKey>> {
         Self::keys(&*self.lock()?, account)
     }

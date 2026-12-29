@@ -1,0 +1,14 @@
+{
+  "identifier": "mail-compose",
+  "description": "Local compose window only",
+  "windows": [
+    "compose"
+  ],
+  "permissions": [
+    "allow-editor-data",
+    "allow-save-editor",
+    "allow-edit-file",
+    "allow-submit-editor",
+    "allow-switch-sender","allow-close-editor"
+  ]
+}

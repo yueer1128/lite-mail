@@ -13,12 +13,13 @@ use windows_core::Interface;
 
 pub fn watch(window: &WebviewWindow) {
     let app = window.app_handle().clone();
+    let label = window.label().to_owned();
     let minimized = AtomicBool::new(false);
     window.on_window_event(move |event| {
         if !matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
             return;
         }
-        let Some(window) = app.get_webview_window("main") else {
+        let Some(window) = app.get_webview_window(&label) else {
             return;
         };
         let Ok(next) = window.is_minimized() else {

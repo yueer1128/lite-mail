@@ -42,8 +42,8 @@ def seed(folder):
             if i>4800:
                 db.execute("INSERT INTO bodies VALUES(?,?)",(i,attack if i==5000 else f'正文 {i}\n'+'a'*4080))
 
-def run(folder,empty=False):
-    if not empty:
+def run(folder,empty=False,recovery=False):
+    if not empty and not recovery:
         seed(folder/'Lite-Mail')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
@@ -93,6 +93,26 @@ def run(folder,empty=False):
                 time.sleep(.02)
         wait('document.body?.dataset.ready')
         print('ready ms',round((time.monotonic()-start)*1000),flush=True)
+        if recovery:
+            js("document.querySelector('#drafts').click()")
+            wait("document.querySelector('#entries').textContent.includes('可能已发送')")
+            js("document.querySelector('#entries button').click()")
+            deadline=time.monotonic()+6
+            while time.monotonic()<deadline:
+                pages=json.load(opener.open(f'http://127.0.0.1:{port}/json/list',timeout=1))
+                found=next((p for p in pages if p['url']=='http://tauri.localhost/compose.html'),None)
+                if found:break
+                time.sleep(.05)
+            assert found
+            ws.close()
+            ws=websocket.create_connection(found['webSocketDebuggerUrl'],timeout=8,suppress_origin=True)
+            wait("document.body?.dataset.ready")
+            assert js("document.querySelector('#send').disabled && document.querySelector('#text').disabled")
+            assert js("window.__TAURI__.core.invoke('submit_editor').then(()=>false,e=>e.code==='DRAFT_CONFLICT')")
+            js("document.querySelector('#close').click()")
+            time.sleep(.4)
+            print('interrupted send recovered as unknown and resubmission blocked',flush=True)
+            return
         if empty:
             js("document.querySelector('#start').click()")
             assert js("document.querySelector('dialog').open")
@@ -162,6 +182,96 @@ def run(folder,empty=False):
           return times.sort((a,b)=>a-b);
         })()""")
         print('cached body DOM median / p95 ms',round((times[14]+times[15])/2,2),round(times[28],2))
+        if '--operations' in sys.argv:
+            main_socket=ws
+            def editor_socket():
+                deadline=time.monotonic()+6
+                while time.monotonic()<deadline:
+                    pages=json.load(opener.open(f'http://127.0.0.1:{port}/json/list',timeout=1))
+                    for page in pages:
+                        if page['url']=='http://tauri.localhost/compose.html':
+                            return websocket.create_connection(page['webSocketDebuggerUrl'],timeout=8,suppress_origin=True)
+                    time.sleep(.05)
+                raise RuntimeError(js("document.querySelector('#notice').textContent"))
+            assert js("window.__TAURI__.core.invoke('submit_editor').then(()=>false,()=>true)")
+            js("document.querySelector('#settings').click()")
+            js("""document.querySelector('#mode').value='http_connect';
+                document.querySelector('#mode').dispatchEvent(new Event('change'));
+                document.querySelector('#proxy').value='127.0.0.1:1';
+                document.querySelector('#probe').click()""")
+            wait("document.querySelector('#probeResult').textContent.includes('无法连接代理')")
+            assert js("window.__TAURI__.core.invoke('inboxes').then(a=>a[0].route==='direct')")
+            js("document.querySelector('#apply').click()")
+            wait("!document.querySelector('#config').open")
+            assert js("window.__TAURI__.core.invoke('inboxes').then(a=>a[0].version==='2'&&a[0].route==='http_connect')")
+            js("""document.querySelector('#settings').click();
+                document.querySelector('#probe').click();
+                document.querySelector('#which').selectedIndex=1;
+                document.querySelector('#which').dispatchEvent(new Event('change'))""")
+            time.sleep(2.5)
+            assert js("document.querySelector('#probeResult').textContent.includes('未测试')")
+            js("document.querySelector('#dismiss').click()")
+            js("document.querySelector('#seen').click()")
+            wait("document.querySelector('#actionError').textContent.length>0")
+            assert js("document.querySelector('.row[aria-current=true]').classList.contains('unread')===true")
+            js("document.querySelector('#starred').click()")
+            wait("document.querySelector('#actionError').textContent.length>0")
+            assert js("document.querySelector('#starred').textContent==='取消星标'")
+            js("document.querySelector('#trash').click();document.querySelector('#yes').click()")
+            wait("document.querySelector('#actionError').textContent.length>0")
+            assert js("document.querySelectorAll('.row').length===50")
+            js("document.querySelector('#trash').click();document.querySelector('#no').click()")
+            assert js("document.querySelectorAll('.row').length===50")
+            js("document.querySelector('#write').click();document.querySelector('#senders button').click()")
+            ws=editor_socket()
+            wait("document.body?.dataset.ready")
+            assert js("document.querySelector('#from').textContent==='team1@example.test'")
+            if '--screenshot' in sys.argv:
+                (root/'.local/editor.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
+            assert js("window.__TAURI__.core.invoke('inboxes').then(()=>false,()=>true)")
+            js("""document.querySelector('#to').value='local@example.test';
+                document.querySelector('#subject').value='离线测试';
+                document.querySelector('#text').value='仅用于本机测试';
+                document.querySelector('#text').dispatchEvent(new InputEvent('input'))""")
+            wait("document.querySelector('#status').textContent.startsWith('已保存')")
+            js("""document.querySelector('#switch').selectedIndex=1;
+                document.querySelector('#switch').dispatchEvent(new Event('change'))""")
+            wait("document.querySelector('#decision').open")
+            js("document.querySelector('#yes').click()")
+            wait("document.querySelector('#from').textContent==='team2@example.test'")
+            assert js("document.querySelector('#text').value==='仅用于本机测试'")
+            js("""document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,isComposing:true}))""")
+            assert not js("document.querySelector('#decision').open")
+            js("""document.querySelector('#text').value='a'.repeat(2097153);
+                document.querySelector('#text').dispatchEvent(new InputEvent('input'));
+                document.querySelector('#close').click()""")
+            wait("document.querySelector('#status').textContent.includes('重试')")
+            js("""document.querySelector('#text').value='关闭前修改';
+                document.querySelector('#text').dispatchEvent(new InputEvent('input'));
+                document.querySelector('#close').click()""")
+            ws.close()
+            ws=main_socket
+            time.sleep(.5)
+            js("document.querySelector('#drafts').click()")
+            wait("document.querySelector('#entries').textContent.includes('离线测试')")
+            js("document.querySelector('#entries button').click()")
+            ws=editor_socket()
+            wait("document.body?.dataset.ready")
+            assert js("document.querySelector('#text').value==='关闭前修改'")
+            call('Network.enable')
+            events.clear()
+            js("document.querySelector('#send').click();document.querySelector('#send').click()")
+            wait("document.querySelector('#decision').open")
+            js("document.querySelector('#yes').click()")
+            wait("document.querySelector('#status').classList.contains('error')")
+            assert events.count('http://ipc.localhost/submit_editor')==1,events
+            js("document.querySelector('#discard').click();document.querySelector('#yes').click()")
+            ws.close()
+            ws=main_socket
+            time.sleep(.5)
+            assert js("window.__TAURI__.core.invoke('drafts',{account:'1'}).then(items=>items.length===0)")
+            assert js("window.__TAURI__.core.invoke('drafts',{account:'2'}).then(items=>items.length===0)")
+            print('proxy isolation, failed edit, cross-window ACL, IME, autosave, failed close and discard passed',flush=True)
         if '--post-read' in sys.argv:
             from memory import sample, window, user
             ws.close()
@@ -239,4 +349,11 @@ def run(folder,empty=False):
 if __name__=='__main__':
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         run(Path(temp)/'seeded')
+        if '--operations' in sys.argv:
+            with closing(sqlite3.connect(Path(temp)/'seeded/Lite-Mail/mail.sqlite3')) as db,db:
+                content=json.dumps(dict(to=['local@example.test'],cc=[],bcc=[],subject='held',text='held body'))
+                mid=db.execute("INSERT INTO drafts(account,revision,content) VALUES(1,1,?)",(content,)).lastrowid
+                db.execute("""INSERT INTO outbox(operation,account,draft,revision,sender,message_id,wire,recipients,state)
+                    VALUES('interrupted',1,?,1,'team1@example.test','<one@example.test>',X'01','[]','sending')""",(mid,))
+            run(Path(temp)/'seeded',recovery=True)
         run(Path(temp)/'empty',True)

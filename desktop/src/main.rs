@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod actions;
+mod editor;
 #[cfg(windows)]
 mod memory;
 use lite_mail::{Backend, Cursor, Error, Route};
@@ -8,6 +10,7 @@ use tauri::{Manager, State, WebviewWindowBuilder, webview::NewWindowResponse};
 
 struct Desktop {
     backend: Backend,
+    editor: tokio::sync::Mutex<Option<editor::Editor>>,
     cursors: Mutex<VecDeque<(String, Cursor)>>,
 }
 #[derive(Serialize, Debug)]
@@ -39,6 +42,7 @@ struct Inbox {
     address: String,
     version: String,
     route: &'static str,
+    proxy: String,
     last_refresh: Option<i64>,
     cached: u64,
     unread: Option<u64>,
@@ -54,6 +58,10 @@ async fn inboxes(app: State<'_, Desktop>) -> Reply<Vec<Inbox>> {
             account_id: a.account.to_string(),
             address: a.address,
             version: a.version.to_string(),
+            proxy: match a.route {
+                Route::Direct => String::new(),
+                Route::Http(p) | Route::Socks(p) => p.to_string(),
+            },
             route: match a.route {
                 Route::Direct => "direct",
                 Route::Socks(_) => "socks5",
@@ -142,13 +150,25 @@ async fn messages(
     })
 }
 #[tauri::command]
-async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply<String> {
+async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply<actions::Reading> {
     let mid = id(&message)?;
-    Ok(if download {
+    let text = if download {
         app.backend.get_message(mid).await?
     } else {
         app.backend.cached_body(mid).await?
-    })
+    };
+    let files = app
+        .backend
+        .cached_attachments(mid)
+        .await?
+        .into_iter()
+        .map(|f| actions::FileInfo {
+            part: f.part,
+            name: f.name,
+            size: f.size,
+        })
+        .collect();
+    Ok(actions::Reading { text, files })
 }
 #[tauri::command]
 async fn refresh(app: State<'_, Desktop>, account: String) -> Reply<()> {
@@ -162,13 +182,7 @@ async fn add_qq(
     mode: String,
     proxy: String,
 ) -> Reply<String> {
-    let endpoint = || proxy.parse().map_err(|_| Error::Invalid);
-    let route = match mode.as_str() {
-        "direct" if proxy.is_empty() => Route::Direct,
-        "socks5" => Route::Socks(endpoint()?),
-        "http_connect" => Route::Http(endpoint()?),
-        _ => return Err(Error::Invalid.into()),
-    };
+    let route = actions::route(&mode, &proxy)?;
     Ok(app.backend.add_qq(address, route, code).await?.to_string())
 }
 fn allowed(url: &tauri::Url) -> bool {
@@ -186,6 +200,7 @@ fn main() {
                 .map_err(|e| std::io::Error::other(e.description()))?;
             app.manage(Desktop {
                 backend,
+                editor: Default::default(),
                 cursors: Mutex::default(),
             });
             let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
@@ -194,10 +209,38 @@ fn main() {
                 .build()?;
             #[cfg(windows)]
             memory::watch(&window);
+            let handle = app.handle().clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                    && let Some(editor) = handle.get_webview_window("compose")
+                {
+                    api.prevent_close();
+                    let _ = editor.unminimize();
+                    let _ = editor.set_focus();
+                    let _ = editor.eval("window.requestClose?.(true)");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            inboxes, messages, body, refresh, add_qq
+            inboxes,
+            messages,
+            body,
+            refresh,
+            add_qq,
+            actions::configure,
+            actions::probe,
+            actions::remove_account,
+            actions::change_message,
+            actions::download_file,
+            editor::drafts,
+            editor::compose,
+            editor::editor_data,
+            editor::save_editor,
+            editor::edit_file,
+            editor::submit_editor,
+            editor::switch_sender,
+            editor::close_editor
         ])
         .build(tauri::generate_context!())
         .expect("desktop initialization")

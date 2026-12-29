@@ -82,8 +82,28 @@ impl Backend {
         id: i64,
         build: impl FnOnce(Location) -> Request,
     ) -> Result<(Outcome, watch::Receiver<bool>)> {
+        self.checked_operation(id, None, build).await
+    }
+    async fn checked_operation(
+        &self,
+        id: i64,
+        expected: Option<(i64, i64)>,
+        build: impl FnOnce(Location) -> Request,
+    ) -> Result<(Outcome, watch::Receiver<bool>)> {
         let mut state = self.0.state.lock().await;
-        let loc = self.0.local(move |db| db.location(id)).await?;
+        let loc = self
+            .0
+            .local(move |db| {
+                let loc = db.location(id)?;
+                if let Some((account, version)) = expected {
+                    if loc.account != account {
+                        return Err(Error::Stale);
+                    }
+                    db.checked_config(account, version)?;
+                }
+                Ok(loc)
+            })
+            .await?;
         let account = loc.account;
         let token = state.token(account)?;
         let gate = state.gate(account);
@@ -101,12 +121,21 @@ impl Backend {
         Ok(())
     }
     pub async fn set_flags(&self, id: i64, flag: MessageFlag, value: bool) -> Result<Flags> {
+        self.set_flags_checked(id, flag, value, None).await
+    }
+    pub async fn set_flags_checked(
+        &self,
+        id: i64,
+        flag: MessageFlag,
+        value: bool,
+        expected: Option<(i64, i64)>,
+    ) -> Result<Flags> {
         let edit = match flag {
             MessageFlag::Seen => Edit::Seen(value),
             MessageFlag::Starred => Edit::Starred(value),
         };
         match self
-            .operation(id, |loc| Request::Edit(id, loc, edit))
+            .checked_operation(id, expected, |loc| Request::Edit(id, loc, edit))
             .await?
             .0
         {
@@ -115,7 +144,10 @@ impl Backend {
         }
     }
     pub async fn move_to_trash(&self, id: i64) -> Result<()> {
-        self.operation(id, |loc| Request::Edit(id, loc, Edit::Trash))
+        self.move_to_trash_checked(id, None).await
+    }
+    pub async fn move_to_trash_checked(&self, id: i64, expected: Option<(i64, i64)>) -> Result<()> {
+        self.checked_operation(id, expected, |loc| Request::Edit(id, loc, Edit::Trash))
             .await?;
         Ok(())
     }

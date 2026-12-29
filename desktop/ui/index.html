@@ -3,14 +3,17 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lite Mail</title><link rel="stylesheet" href="mail.css"><script defer src="mail.js"></script>
+<script defer src="actions.js"></script>
 </head>
 <body>
 <aside>
 <header><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#e84f45"/><rect x="5" y="8" width="22" height="16" rx="2" fill="white"/><path d="M4 9L16 18L28 9" fill="none" stroke="#e84f45" stroke-width="2"/></svg>Lite Mail</header>
+<button class="primary" id="write" disabled>✎　写邮件</button>
 <button id="all" aria-pressed="true"><svg viewBox="0 0 24 24" width="18" aria-hidden="true"><path d="M3 13L7 5H17L21 13V19H3Z M3 13H9L10 15H14L15 13H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>所有收件箱</button>
+<button id="drafts" disabled>草稿与发送记录</button>
 <div class="label">邮箱账号<button id="add" title="添加 QQ 邮箱" aria-label="添加 QQ 邮箱">＋</button></div>
 <nav id="accounts"></nav>
-<footer><span>手动同步</span><button id="theme" title="切换主题">跟随系统</button></footer>
+<footer><button id="settings" disabled>账号设置</button><button id="theme" title="切换主题">跟随系统</button></footer>
 </aside>
 <section>
 <header><h1 id="scope">所有收件箱</h1><button id="refresh" disabled>↻ 刷新</button></header>
@@ -20,10 +23,12 @@
 <div id="scroll"><div id="rows"></div><button id="more" hidden>加载更多</button></div>
 </section>
 <main>
-<header><button id="back">‹ 返回列表</button><span>纯文本阅读</span></header>
+<header><button id="back">‹ 返回列表</button><div id="tools" hidden>
+<button id="reply">回复</button><button id="forward">转发</button>
+<button id="seen">标为已读</button><button id="starred">加星</button><button id="trash">移至废纸篓</button></div></header>
 <div id="empty"><svg viewBox="0 0 88 72" width="88" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="13" width="70" height="48" rx="6"/><path d="M11 17L44 42L77 17M11 58L34 34M77 58L54 34"/></g></svg>
 <h2 id="hint">正在读取本地缓存</h2><p id="guide"></p><button id="start" class="primary" hidden>添加 QQ 邮箱</button></div>
-<article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><pre id="text"></pre><button id="download" hidden>联网下载正文</button></article>
+<article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><div id="actionError" role="status"></div><div id="files"></div><pre id="text"></pre><button id="download" hidden>联网下载正文</button></article>
 </main>
 <dialog>
 <form autocomplete="off">
@@ -38,4 +43,18 @@
 <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="save">保存并同步</button></div>
 </form>
 </dialog>
+<dialog id="config">
+<h2>账号与连接</h2>
+<label>邮箱账号<select id="which"></select></label>
+<p id="last"></p>
+<label>连接方式<select id="mode"><option value="direct">直连</option><option value="socks5">SOCKS5 代理</option><option value="http_connect">HTTP CONNECT 代理</option></select></label>
+<label id="endpoint">代理 IP 和端口<input id="proxy" placeholder="127.0.0.1:1080"></label>
+<label id="renew">更换 QQ 授权码<input type="password" autocomplete="new-password" id="secret" placeholder="留空保留原凭据"></label>
+<p>测试仅验证 TLS 握手，不登录、不发信。代理失败时停止连接，不会切换为直连。</p>
+<div id="probeResult" role="status"></div><div class="error" id="configError"></div>
+<div class="actions"><button id="remove">移除账号</button><button id="dismiss">取消</button><button id="probe">测试连接</button><button id="apply" class="primary">保存</button></div>
+</dialog>
+<dialog id="library"><h2>草稿与发送记录</h2><p id="libraryScope"></p><div id="entries"></div><div class="actions"><button id="dismissLibrary">关闭</button></div></dialog>
+<dialog id="identity"><h2>选择发件邮箱</h2><div id="senders"></div><div class="actions"><button id="dismissIdentity">取消</button></div></dialog>
+<dialog id="confirm"><h2 id="question"></h2><p id="warning"></p><div class="actions"><button id="no">取消</button><button class="primary" id="yes">确认</button></div></dialog>
 </body></html>

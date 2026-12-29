@@ -52,6 +52,102 @@ impl Backend {
             })
             .await
     }
+    /// Changing the route alone never reads or replaces a vault entry.
+    pub async fn update_connection(
+        &self,
+        id: i64,
+        version: i64,
+        route: Route,
+        code: Option<String>,
+    ) -> Result<()> {
+        let code = code.map(Zeroizing::new);
+        let mut state = self.0.state.lock().await;
+        if state.closed {
+            return Err(Error::Cancelled);
+        }
+        let mut config = self
+            .0
+            .local(move |db| db.checked_config(id, version))
+            .await?;
+        config.route = route;
+        config.validate()?;
+        if code.is_some() && config != Config::qq(config.address.clone(), route)? {
+            return Err(Error::Unsupported);
+        }
+        state.stop(id).await;
+        self.0
+            .local(move |db| match code {
+                Some(secret) => db.save(config, secret).map(|_| ()),
+                None => db.change_route(id, version, route),
+            })
+            .await
+    }
+    pub async fn remove_empty_account(&self, id: i64, version: i64) -> Result<()> {
+        let mut state = self.0.state.lock().await;
+        if state.closed {
+            return Err(Error::Cancelled);
+        }
+        self.0
+            .local(move |db| {
+                db.checked_config(id, version)?;
+                if !db.drafts(id)?.is_empty() {
+                    return Err(Error::DraftsPresent);
+                }
+                Ok(())
+            })
+            .await?;
+        state.stop(id).await;
+        self.0.local(move |db| db.remove(id)).await
+    }
+    pub async fn test_route(
+        &self,
+        id: i64,
+        version: i64,
+        route: Route,
+        smtp: bool,
+    ) -> Result<Duration> {
+        let mut state = self.0.state.lock().await;
+        let mut stop = state.token(id)?;
+        let mut c = self
+            .0
+            .local(move |db| db.checked_config(id, version))
+            .await?;
+        drop(state);
+        c.route = route;
+        c.validate()?;
+        let (host, port) = if smtp {
+            (c.smtp_host, c.smtp_port)
+        } else {
+            (c.imap_host, c.imap_port)
+        };
+        let start = std::time::Instant::now();
+        tokio::select! {
+            biased;
+            _=stop.changed()=>Err(Error::Cancelled),
+            result=network::open(&self.0.tls,route,&host,port)=>{result?;Ok(start.elapsed())}
+        }
+    }
+    pub async fn cached_attachments(&self, id: i64) -> Result<Vec<Attachment>> {
+        Ok(self
+            .0
+            .local(move |db| db.parts(id))
+            .await?
+            .unwrap_or_default())
+    }
+    pub async fn move_unsent_draft(
+        &self,
+        key: DraftKey,
+        account: i64,
+        version: i64,
+    ) -> Result<DraftKey> {
+        let state = self.0.state.lock().await;
+        if state.closed {
+            return Err(Error::Cancelled);
+        }
+        self.0
+            .local(move |db| db.move_unsent_draft(key, account, version))
+            .await
+    }
     /// No credentials, greeting reads or SMTP/IMAP commands.
     pub async fn check_qq_tls(route: Route, smtp: bool) -> Result<Duration> {
         let c = Config::qq("probe@qq.com".into(), route)?;

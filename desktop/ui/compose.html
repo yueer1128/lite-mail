@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写邮件 · Lite Mail</title>
+<link rel="stylesheet" href="mail.css"><link rel="stylesheet" href="compose.css">
+<script defer src="compose.js"></script></head>
+<body>
+<header><h1>写邮件</h1><button id="attach">添加附件</button><button id="save">存草稿</button><button id="discard">丢弃</button></header>
+<div id="fields">
+<label>发件人<span id="from"></span><select hidden aria-label="切换发件邮箱" id="switch"></select></label>
+<label>收件人<input id="to" placeholder="多个邮箱用逗号分隔" autocomplete="off"><button id="extra">抄送 / 密送</button></label>
+<div id="copy" hidden><label>抄送<input id="cc" autocomplete="off"></label><label>密送<input id="bcc" autocomplete="off"></label></div>
+<label>主题<input id="subject" maxlength="8192"></label>
+</div>
+<textarea id="text" aria-label="邮件正文" placeholder="在这里输入纯文本正文…"></textarea>
+<div id="attachments"></div>
+<div id="result" role="status"></div>
+<footer><button id="send" class="primary">发送</button><span id="status">正在读取…</span><button id="close">关闭</button></footer>
+<dialog id="decision"><h2 id="title"></h2><p id="description"></p><div class="actions"><button id="no">取消</button><button id="yes" class="primary">确认</button></div></dialog>
+</body></html>

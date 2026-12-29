@@ -1,0 +1,185 @@
+use super::*;
+use lite_mail::{MessageFlag, SaveTarget};
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
+use tempfile::NamedTempFile;
+
+pub fn route(mode: &str, proxy: &str) -> Reply<Route> {
+    let endpoint = || proxy.parse().map_err(|_| Error::Invalid);
+    Ok(match mode {
+        "direct" if proxy.is_empty() => Route::Direct,
+        "socks5" => Route::Socks(endpoint()?),
+        "http_connect" => Route::Http(endpoint()?),
+        _ => return Err(Error::Invalid.into()),
+    })
+}
+
+#[tauri::command]
+pub async fn configure(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    mode: String,
+    proxy: String,
+    code: Option<String>,
+) -> Reply<()> {
+    let editor = app.editor.lock().await;
+    if editor.is_some() {
+        return Err(Error::Blocked.into());
+    }
+    Ok(app
+        .backend
+        .update_connection(id(&account)?, id(&version)?, route(&mode, &proxy)?, code)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn remove_account(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+) -> Reply<()> {
+    let editor = app.editor.lock().await;
+    if editor.is_some() {
+        return Err(Error::Blocked.into());
+    }
+    Ok(app
+        .backend
+        .remove_empty_account(id(&account)?, id(&version)?)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn probe(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    mode: String,
+    proxy: String,
+    smtp: bool,
+) -> Reply<u64> {
+    Ok(app
+        .backend
+        .test_route(id(&account)?, id(&version)?, route(&mode, &proxy)?, smtp)
+        .await?
+        .as_millis() as u64)
+}
+
+#[tauri::command]
+pub async fn change_message(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    message: String,
+    action: String,
+    value: bool,
+) -> Reply<Option<(bool, bool)>> {
+    let mid = id(&message)?;
+    let expected = Some((id(&account)?, id(&version)?));
+    let flag = match action.as_str() {
+        "trash" if value => {
+            app.backend.move_to_trash_checked(mid, expected).await?;
+            return Ok(None);
+        }
+        "seen" => MessageFlag::Seen,
+        "starred" => MessageFlag::Starred,
+        _ => return Err(Error::Invalid.into()),
+    };
+    let flags = app
+        .backend
+        .set_flags_checked(mid, flag, value, expected)
+        .await?;
+    Ok(Some((flags.seen, flags.starred)))
+}
+
+#[derive(Serialize)]
+pub struct FileInfo {
+    pub part: u32,
+    pub name: String,
+    pub size: u64,
+}
+#[derive(Serialize)]
+pub struct Reading {
+    pub text: String,
+    pub files: Vec<FileInfo>,
+}
+
+struct Target {
+    file: NamedTempFile,
+    dest: PathBuf,
+}
+impl Write for Target {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+impl SaveTarget for Target {
+    fn commit(self) -> io::Result<()> {
+        self.file.as_file().sync_all()?;
+        self.file.persist_noclobber(self.dest)?;
+        Ok(())
+    }
+}
+#[tauri::command]
+pub async fn download_file(
+    app: State<'_, Desktop>,
+    window: tauri::WebviewWindow,
+    message: String,
+    part: u32,
+) -> Reply<u64> {
+    let mid = id(&message)?;
+    let f = app
+        .backend
+        .cached_attachments(mid)
+        .await?
+        .into_iter()
+        .find(|f| f.part == part)
+        .ok_or(Error::Stale)?;
+    let picked = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_file_name(f.name)
+        .save_file()
+        .await
+        .ok_or(Error::Cancelled)?;
+    let dest = picked.path().to_owned();
+    if dest.exists()
+        || dest
+            .file_name()
+            .is_none_or(|n| n.to_string_lossy().contains(':'))
+    {
+        return Err(Error::Storage.into());
+    }
+    let file =
+        NamedTempFile::new_in(dest.parent().ok_or(Error::Invalid)?).map_err(|_| Error::Storage)?;
+    Ok(app
+        .backend
+        .save_attachment(mid, part, Target { file, dest })
+        .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn staged_file_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chosen.bin");
+        let target = || Target {
+            file: NamedTempFile::new_in(dir.path()).unwrap(),
+            dest: path.clone(),
+        };
+        let mut one = target();
+        one.write_all(&[0, 255, 42]).unwrap();
+        assert!(!path.exists());
+        one.commit().unwrap();
+        assert!(target().commit().is_err());
+        drop(target());
+        assert_eq!(std::fs::read(&path).unwrap(), [0, 255, 42]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}

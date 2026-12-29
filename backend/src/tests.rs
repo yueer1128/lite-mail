@@ -870,3 +870,95 @@ async fn qq_onboarding_and_local_summary() {
     assert!(matches!(app.0.store.login(id), Err(Error::Auth)));
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn candidate_route_and_stale_settings() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = Backend::new(f.db(), s.tls.clone());
+    let a = app
+        .add_qq("test@qq.com".into(), Route::Direct, "dummy".into())
+        .await
+        .unwrap();
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let blocked = Route::Http(addr);
+    assert_eq!(
+        app.test_route(a, 1, blocked, false).await,
+        Err(Error::Proxy)
+    );
+    assert_eq!(app.0.store.login(a).unwrap().config.route, Route::Direct);
+    app.update_connection(a, 1, blocked, None).await.unwrap();
+    let login = app.0.store.login(a).unwrap();
+    assert!(login.password.as_str() == "dummy");
+    assert_eq!(login.config.route, blocked);
+    assert_eq!(
+        app.update_connection(a, 1, Route::Direct, None).await,
+        Err(Error::AccountChanged)
+    );
+    assert_eq!(
+        app.remove_empty_account(a, 1).await,
+        Err(Error::AccountChanged)
+    );
+    app.update_connection(a, 2, blocked, Some("new-code".into()))
+        .await
+        .unwrap();
+    assert!(app.0.store.login(a).unwrap().password.as_str() == "new-code");
+    let k = app.save_draft(a, None, Draft::new()).await.unwrap();
+    assert!(matches!(
+        app.submit_versioned(k, "id".into(), Some(2)).await,
+        Err(Error::AccountChanged)
+    ));
+    assert_eq!(
+        app.remove_empty_account(a, 3).await,
+        Err(Error::DraftsPresent)
+    );
+    app.discard_draft(k).await.unwrap();
+    app.remove_empty_account(a, 3).await.unwrap();
+}
+
+#[tokio::test]
+async fn switch_sender_preserves_attachments_and_rejects_stale_keys() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let (app, a) = s.backend(&f).await;
+    let b = save(&app.0.store, config(2));
+    let mut d = Draft::new();
+    d.subject = "local".into();
+    d.files.push(DraftFile {
+        name: "a.txt".into(),
+        bytes: vec![0, 255],
+    });
+    let key = app.save_draft(a, None, d).await.unwrap();
+    assert_eq!(
+        app.move_unsent_draft(key, b, 2).await,
+        Err(Error::AccountChanged)
+    );
+    let moved = app.move_unsent_draft(key, b, 1).await.unwrap();
+    assert!(matches!(
+        app.get_draft(key).await,
+        Err(Error::DraftConflict)
+    ));
+    assert_eq!(app.get_draft(moved).await.unwrap().files[0].bytes, [0, 255]);
+    assert!(app.list_drafts(a).await.unwrap().is_empty());
+    assert_eq!(
+        app.draft_titles(b).await.unwrap(),
+        [(moved, "local".to_owned())]
+    );
+    app.0
+        .store
+        .commit(&app.0.store.login(a).unwrap(), page(1, 1), token())
+        .unwrap();
+    assert_eq!(
+        app.move_to_trash_checked(1, Some((b, 1))).await,
+        Err(Error::Stale)
+    );
+    assert_eq!(
+        app.set_flags_checked(1, MessageFlag::Seen, true, Some((a, 2)))
+            .await,
+        Err(Error::AccountChanged)
+    );
+}

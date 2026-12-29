@@ -11,11 +11,14 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", default-features = false, features = ["wry","custom-protocol"] }
 lite-mail = { path = "../backend" }
 serde = {version = "1", features = ["derive"]}
-tokio = {version = "1", features = ["sync"]}
+tokio = {version = "1", features = ["sync","macros"]}
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+
+rfd = {version = "0.15", default-features = false}
+tempfile = "3"
 
 [profile.dev]
 debug = 0
