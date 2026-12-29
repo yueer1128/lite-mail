@@ -175,7 +175,7 @@ async fn refresh(app: State<'_, Desktop>, account: String) -> Reply<()> {
     Ok(app.backend.refresh(id(&account)?, "INBOX").await?)
 }
 #[tauri::command]
-async fn add_qq(
+async fn add_provider(
     app: State<'_, Desktop>,
     address: String,
     code: String,
@@ -183,7 +183,11 @@ async fn add_qq(
     proxy: String,
 ) -> Reply<String> {
     let route = actions::route(&mode, &proxy)?;
-    Ok(app.backend.add_qq(address, route, code).await?.to_string())
+    Ok(app
+        .backend
+        .add_provider(address, route, code)
+        .await?
+        .to_string())
 }
 fn allowed(url: &tauri::Url) -> bool {
     url.origin().ascii_serialization() == "http://tauri.localhost"
@@ -227,7 +231,7 @@ fn main() {
             messages,
             body,
             refresh,
-            add_qq,
+            add_provider,
             actions::configure,
             actions::probe,
             actions::remove_account,

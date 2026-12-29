@@ -11,19 +11,32 @@ pub struct InboxSummary {
 }
 impl Config {
     pub fn qq(address: String, route: Route) -> Result<Self> {
+        let config = Self::provider(address, route)?;
+        if config.imap_host != "imap.qq.com" {
+            return Err(Error::Invalid);
+        }
+        Ok(config)
+    }
+    pub fn provider(address: String, route: Route) -> Result<Self> {
         let parsed = address
             .parse::<lettre::Address>()
             .map_err(|_| Error::Invalid)?;
-        if !address.is_ascii() || !parsed.domain().eq_ignore_ascii_case("qq.com") {
+        let domain = parsed.domain().to_ascii_lowercase();
+        if !address.is_ascii()
+            || !matches!(
+                domain.as_str(),
+                "qq.com" | "163.com" | "126.com" | "yeah.net"
+            )
+        {
             return Err(Error::Invalid);
         }
         let config = Self {
             login: address.clone(),
             address,
             route,
-            imap_host: "imap.qq.com".into(),
+            imap_host: format!("imap.{domain}"),
             imap_port: 993,
-            smtp_host: "smtp.qq.com".into(),
+            smtp_host: format!("smtp.{domain}"),
             smtp_port: 465,
         };
         config.validate()?;
@@ -39,6 +52,14 @@ impl Backend {
     pub async fn add_qq(&self, address: String, route: Route, code: String) -> Result<i64> {
         let code = Zeroizing::new(code);
         let config = Config::qq(address, route)?;
+        self.add_preset(config, code).await
+    }
+    pub async fn add_provider(&self, address: String, route: Route, code: String) -> Result<i64> {
+        let code = Zeroizing::new(code);
+        self.add_preset(Config::provider(address, route)?, code)
+            .await
+    }
+    async fn add_preset(&self, config: Config, code: Zeroizing<String>) -> Result<i64> {
         let state = self.0.state.lock().await;
         if state.closed {
             return Err(Error::Cancelled);
@@ -71,7 +92,7 @@ impl Backend {
             .await?;
         config.route = route;
         config.validate()?;
-        if code.is_some() && config != Config::qq(config.address.clone(), route)? {
+        if code.is_some() && config != Config::provider(config.address.clone(), route)? {
             return Err(Error::Unsupported);
         }
         state.stop(id).await;
@@ -165,6 +186,24 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "Contacts six NetEase TLS endpoints directly. Requires explicit permission."]
+    async fn netease_tls_direct() {
+        let tls = Backend::tls_connector().unwrap();
+        let mut ok = true;
+        for domain in ["163.com", "126.com", "yeah.net"] {
+            let c = Config::provider(format!("probe@{domain}"), Route::Direct).unwrap();
+            for (host, port) in [(c.imap_host, c.imap_port), (c.smtp_host, c.smtp_port)] {
+                let start = std::time::Instant::now();
+                let result = network::open(&tls, c.route, &host, port)
+                    .await
+                    .map(|_| start.elapsed());
+                eprintln!("{host}:{port} {result:?}");
+                ok &= result.is_ok();
+            }
+        }
+        assert!(ok);
+    }
     #[tokio::test]
     #[ignore = "Contacts the two QQ mail TLS endpoints directly. Requires explicit permission."]
     async fn qq_tls_direct() {

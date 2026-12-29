@@ -74,7 +74,35 @@ fn extract_text(msg: &mail_parser::Message<'_>) -> Result<String> {
             text.push_str(s);
         }
     }
-    if text.is_empty() {
+    if !text.trim().is_empty() {
+        return Ok(text);
+    }
+    // Convert only a missing/blank plain alternative. The result remains untrusted
+    // text (including decoded entities), never markup for the webview.
+    text.clear();
+    let mut budget = TEXT;
+    for &id in &msg.html_body {
+        let part = msg.parts.get(id as usize).ok_or(Error::Protocol)?;
+        if let PartType::Html(html) = &part.body {
+            if part.is_encoding_problem {
+                return Err(Error::Protocol);
+            }
+            budget = budget.checked_sub(html.len()).ok_or(Error::Limit)?;
+            let converted = mail_parser::decoders::html::html_to_text(html);
+            let visible = converted.trim();
+            if visible.is_empty() {
+                continue;
+            }
+            if text.len() + visible.len() + usize::from(!text.is_empty()) > TEXT {
+                return Err(Error::Limit);
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(visible);
+        }
+    }
+    if text.is_empty() && msg.attachments.is_empty() {
         return Err(Error::Unsupported);
     }
     Ok(text)
@@ -109,6 +137,18 @@ impl Core {
                 Imap::No(_) => Error::Auth,
                 _ => Error::from(e),
             })?;
+        if matches!(
+            c.imap_host.as_str(),
+            "imap.163.com" | "imap.126.com" | "imap.yeah.net"
+        ) && session.capabilities().await?.has_str("ID")
+        {
+            session
+                .id([
+                    ("name", Some("Lite Mail")),
+                    ("version", Some(env!("CARGO_PKG_VERSION"))),
+                ])
+                .await?;
+        }
         match request {
             Request::Page(folder, anchor) => {
                 let mut folders = vec![];

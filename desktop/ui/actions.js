@@ -38,7 +38,7 @@ function selectAccount(){
   $("mode").value=edited.route;
   $("proxy").value=edited.proxy;
   $("secret").value="";
-  $("renew").hidden=!edited.address.toLowerCase().endsWith("@qq.com");
+  $("renew").hidden=!providerDomain(edited.address);
   resetTest();
 }
 $("settings").onclick=()=>{

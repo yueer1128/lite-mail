@@ -30,11 +30,25 @@ function snapshot(){
   const addresses=id=>$(id).value.split(/[,;，；\n]/).map(s=>s.trim()).filter(Boolean);
   return {to:addresses("to"),cc:addresses("cc"),bcc:addresses("bcc"),subject:$("subject").value,text:$("text").value};
 }
+function tooLarge(text,limit){
+  // Avoid allocating an encoded copy of a multi-megabyte draft.
+  if(text.length>limit)return true;
+  if(text.length*3<=limit)return false;
+  let bytes=0;
+  for(const char of text){
+    const cp=char.codePointAt(0);
+    bytes+=cp<128?1:cp<2048?2:cp<65536?3:4;
+    if(bytes>limit)return true;
+  }
+  return false;
+}
 function flush(force=false){
   clearTimeout(timer);
   const target=seq, fields=snapshot();
   const work=queue.then(async()=>{
     if(!force&&stored>=target)return;
+    if(tooLarge(fields.text,2097152))throw Error("正文超过 2 MiB，请缩短后重试。");
+    if(tooLarge(fields.subject,8192))throw Error("主题超过 8 KiB，请缩短后重试。");
     status("正在保存…");
     await invoke("save_editor",{fields});
     saved=true;

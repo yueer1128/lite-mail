@@ -82,7 +82,7 @@ async function list(append=false){
   }
   if(!accounts.length){
     $("coverage").textContent="尚未添加邮箱";
-    showEmpty("欢迎使用 Lite Mail","添加 QQ 邮箱后，收件箱将缓存在这台电脑上。");
+    showEmpty("欢迎使用 Lite Mail","添加邮箱后，收件箱将缓存在这台电脑上。");
     return;
   }
   try{
@@ -140,10 +140,13 @@ async function openBody(m,el,download=false){
       }
     }
     if(!data)data=await fetchBody(m.id);
-    if(seq===reading){$("text").textContent=data.text;showFiles(m,data.files);}
+    if(seq===reading){
+      $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
+      showFiles(m,data.files);
+    }
   }catch(e){
     if(seq!==reading)return;
-    $("text").textContent=e.code==="UNSUPPORTED"?"没有可安全显示的纯文本正文。":why(e);
+    $("text").textContent=e.code==="UNSUPPORTED"?"未能提取可阅读的文字，远程图片已阻止。":why(e);
     $("download").hidden=e.code!=="NOT_CACHED"&&!e.retryable;
     $("download").onclick=()=>openBody(m,current,true);
   }
@@ -183,6 +186,16 @@ $("search").oninput=e=>{
 $("add").onclick=$("start").onclick=()=>{if(!busy)dialog.showModal()};
 $("cancel").onclick=()=>dialog.close();
 const fields=form.elements;
+function providerDomain(address){
+  const domain=address.toLowerCase().split("@")[1];
+  return ["qq.com","163.com","126.com","yeah.net"].includes(domain)?domain:null;
+}
+const supported=$("hosts").textContent;
+function updateHosts(){
+  const domain=providerDomain(fields.address.value);
+  $("hosts").textContent=domain?"收信 imap."+domain+" · 993　发信 smtp."+domain+" · 465":supported;
+}
+fields.address.oninput=updateHosts;
 function updateProxy(){
   const direct=fields.mode.value==="direct";
   $("proxyLine").hidden=direct;
@@ -190,15 +203,21 @@ function updateProxy(){
   if(direct)fields.proxy.value="";
 }
 fields.mode.onchange=updateProxy;
-dialog.onclose=()=>{form.reset();updateProxy();$("problem").textContent=""};
+dialog.onclose=()=>{form.reset();updateProxy();updateHosts();$("problem").textContent=""};
 dialog.oncancel=e=>{if($("save").disabled)e.preventDefault()};
 form.onsubmit=async e=>{
   e.preventDefault();
   if($("save").disabled)return;
+  if(!providerDomain(fields.address.value)){
+    $("problem").textContent="暂不支持该邮箱。"+supported;
+    fields.code.value="";
+    fields.address.focus();
+    return;
+  }
   $("save").disabled=$("cancel").disabled=true;
   $("problem").textContent="";
   try{
-    const call=invoke("add_qq",Object.fromEntries(new FormData(form)));
+    const call=invoke("add_provider",Object.fromEntries(new FormData(form)));
     fields.code.value="";
     const id=await call;
     dialog.close();

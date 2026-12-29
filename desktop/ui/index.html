@@ -11,7 +11,7 @@
 <button class="primary" id="write" disabled>✎　写邮件</button>
 <button id="all" aria-pressed="true"><svg viewBox="0 0 24 24" width="18" aria-hidden="true"><path d="M3 13L7 5H17L21 13V19H3Z M3 13H9L10 15H14L15 13H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>所有收件箱</button>
 <button id="drafts" disabled>草稿与发送记录</button>
-<div class="label">邮箱账号<button id="add" title="添加 QQ 邮箱" aria-label="添加 QQ 邮箱">＋</button></div>
+<div class="label">邮箱账号<button id="add" title="添加邮箱" aria-label="添加邮箱">＋</button></div>
 <nav id="accounts"></nav>
 <footer><button id="settings" disabled>账号设置</button><button id="theme" title="切换主题">跟随系统</button></footer>
 <div class="divider" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击重置"></div>
@@ -29,18 +29,18 @@
 <button id="reply">回复</button><button id="forward">转发</button>
 <button id="seen">标为已读</button><button id="starred">加星</button><button id="trash">移至废纸篓</button></div></header>
 <div id="empty"><svg viewBox="0 0 88 72" width="88" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="13" width="70" height="48" rx="6"/><path d="M11 17L44 42L77 17M11 58L34 34M77 58L54 34"/></g></svg>
-<h2 id="hint">正在读取本地缓存</h2><p id="guide"></p><button id="start" class="primary" hidden>添加 QQ 邮箱</button></div>
+<h2 id="hint">正在读取本地缓存</h2><p id="guide"></p><button id="start" class="primary" hidden>添加邮箱</button></div>
 <article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><div id="actionError" role="status"></div><div id="files"></div><pre id="text"></pre><button id="download" hidden>重试下载正文</button></article>
 </main>
 <dialog>
 <form autocomplete="off">
-<h2>添加 QQ 邮箱</h2><p>邮件缓存在本机，Lite Mail 不提供邮件中转。</p>
+<h2>添加邮箱</h2><p>邮件缓存在本机，Lite Mail 不提供邮件中转。</p>
 <label>邮箱地址<input name="address" type="email" placeholder="name@qq.com" required maxlength="320"></label>
 <label>客户端授权码<input name="code" type="password" autocomplete="new-password" required maxlength="256"></label>
-<p>请先在 QQ 邮箱设置中开启 IMAP 服务，使用客户端授权码，不要输入登录密码。</p>
+<p>请在邮箱设置中开启 IMAP/SMTP 服务，使用客户端授权码，不要输入登录密码。</p>
 <label>连接方式<select name="mode"><option value="direct">直连</option><option value="socks5">SOCKS5 代理</option><option value="http_connect">HTTP CONNECT 代理</option></select></label>
 <label id="proxyLine" hidden>代理 IP 和端口<input name="proxy" placeholder="127.0.0.1:1080"></label>
-<p>收信 imap.qq.com · 993　发信 smtp.qq.com · 465<br>仅使用隐式 TLS。保存后将按所选方式同步收件箱。</p>
+<p><span id="hosts">支持 QQ、网易 163、126 和 yeah.net 邮箱。</span><br>仅使用隐式 TLS。保存后将按所选方式同步收件箱。</p>
 <div id="problem" role="alert"></div>
 <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="save">保存并同步</button></div>
 </form>
@@ -51,7 +51,7 @@
 <p id="last"></p>
 <label>连接方式<select id="mode"><option value="direct">直连</option><option value="socks5">SOCKS5 代理</option><option value="http_connect">HTTP CONNECT 代理</option></select></label>
 <label id="endpoint">代理 IP 和端口<input id="proxy" placeholder="127.0.0.1:1080"></label>
-<label id="renew">更换 QQ 授权码<input type="password" autocomplete="new-password" id="secret" placeholder="留空保留原凭据"></label>
+<label id="renew">更换授权码<input type="password" autocomplete="new-password" id="secret" placeholder="留空保留原凭据"></label>
 <p>测试仅验证 TLS 握手，不登录、不发信。代理失败时停止连接，不会切换为直连。</p>
 <div id="probeResult" role="status"></div><div class="error" id="configError"></div>
 <div class="actions"><button id="remove">移除账号</button><button id="dismiss">取消</button><button id="probe">测试连接</button><button id="apply" class="primary">保存</button></div>

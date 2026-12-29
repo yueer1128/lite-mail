@@ -194,6 +194,12 @@ def run(folder,empty=False,recovery=False):
         if empty:
             js("document.querySelector('#start').click()")
             assert js("document.querySelector('dialog').open")
+            for domain in ['qq.com','163.com','126.com','yeah.net']:
+                js("fields.address.value='fixture@%s';fields.address.dispatchEvent(new Event('input'))" % domain)
+                assert js("$('hosts').textContent")==f'收信 imap.{domain} · 993　发信 smtp.{domain} · 465'
+            js("fields.address.value='fixture@163.com.test';fields.code.value='dummy';$('save').click()")
+            assert js("$('problem').textContent.startsWith('暂不支持') && !fields.code.value")
+            assert js("invoke('add_provider',{address:'fixture@163.com.test',mode:'direct',code:'dummy',proxy:''}).then(()=>false,e=>e.code==='INVALID_CONFIG')")
             js("document.querySelector('#cancel').click()")
             print('empty onboarding passed')
             return
@@ -343,10 +349,14 @@ def run(folder,empty=False,recovery=False):
             assert js("document.querySelector('#text').value==='仅用于本机测试'")
             js("""document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,isComposing:true}))""")
             assert not js("document.querySelector('#decision').open")
+            assert js("!tooLarge('中文😀',10) && tooLarge('中文😀',9)")
+            call('Network.enable')
+            events.clear()
             js("""document.querySelector('#text').value='a'.repeat(2097153);
                 document.querySelector('#text').dispatchEvent(new InputEvent('input'));
                 document.querySelector('#close').click()""")
             wait("document.querySelector('#status').textContent.includes('重试')")
+            assert not any(url.endswith('/save_editor') for url in events)
             js("""document.querySelector('#text').value='关闭前修改';
                 document.querySelector('#text').dispatchEvent(new InputEvent('input'));
                 document.querySelector('#close').click()""")

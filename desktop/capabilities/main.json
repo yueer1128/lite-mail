@@ -9,7 +9,7 @@
     "allow-messages",
     "allow-body",
     "allow-refresh",
-    "allow-add-qq",
+    "allow-add-provider",
     "allow-configure",
     "allow-probe",
     "allow-remove-account",

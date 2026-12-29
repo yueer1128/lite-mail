@@ -137,7 +137,7 @@
 | messages | account、term、before | 仅 INBOX，账号为空则统一查询，返回 items、next、envelopes、cached_bodies。最多保留 64 个游标，失效后重新查第一页 |
 | body | message、download | 先传 false 读取缓存，未命中且 180 毫秒后仍选中时自动传 true。网络错误可手动重试 |
 | refresh | account | 指定账号手动同步，网络错误保留缓存 |
-| add_qq | address、code、mode、proxy | 固定 QQ 端点，代理须为 IP 和端口。新增后界面单独调用刷新。ACCOUNT_EXISTS 禁止覆盖 |
+| add_provider | address、code、mode、proxy | 仅接受 qq.com、163.com、126.com 和 yeah.net 固定端点，代理须为 IP 和端口。新增后界面单独调用刷新。ACCOUNT_EXISTS 禁止覆盖 |
 | probe、configure、remove_account | account、version 和对应表单字段 | 候选连接只测 TLS。保存时验证配置版本。移除前核对草稿 |
 | change_message、download_file | 本地邮件 ID 与操作参数 | 标志和移动绑定账号、版本。另存时传部件编号，不传路径 |
 | drafts、compose | 账号范围或编辑来源 | 读取草稿与发送结果，打开独立编辑窗口 |
@@ -192,7 +192,7 @@
 | AUTH_REQUIRED | 在受影响账号旁显示重新认证入口，避免重复弹窗 |
 | NOT_CACHED | 选中邮件后自动联网获取正文，快速切换时跳过尚未开始的下载 |
 | STALE_MESSAGE | 停止旧消息操作，刷新列表并重新定位 |
-| CONTENT_LIMIT / UNSUPPORTED | 显示内容超限或暂不支持。仅有 HTML 且无纯文本时说明原因，不注入原文 |
+| CONTENT_LIMIT / UNSUPPORTED | 显示内容超限或暂不支持。缺少纯文本时尝试本地提取 HTML 文字，不能提取时提示，仍允许保存已识别的附件，不注入原文 |
 | CANCELLED / PROTOCOL | 主动取消静默处理。协议错误显示简短说明和脱敏诊断入口 |
 
 不在 UI 叠加自动重试。发送结果未知使用 SEND_UNKNOWN，不能当作普通超时。低频错误用行内提示，风险操作才需确认。后台错误不抢走用户正在输入的焦点。

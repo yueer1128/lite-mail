@@ -4,7 +4,7 @@ fn main() {
         "messages",
         "body",
         "refresh",
-        "add_qq",
+        "add_provider",
         "configure",
         "probe",
         "remove_account",

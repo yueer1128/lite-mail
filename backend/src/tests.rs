@@ -168,6 +168,22 @@ fn pages_and_validity() {
     assert_eq!(list(None).len(), 1);
 }
 #[test]
+fn html_as_inert_text() {
+    let html = "Content-Type: text/html; charset=utf-8\r\n\r\n<head><style>body{background:url(https://example.test)}</style></head><script>evil()</script><p>你好 &amp; 欢迎</p><p>第二行<img src='file:///C:/x'></p>";
+    assert_eq!(mail::plain(html.as_bytes()).unwrap(), "你好 & 欢迎\n第二行");
+    for (alternative, expected) in [("plain", "plain"), ("  ", "你好 & 欢迎\n第二行")] {
+        let raw = format!(
+            "Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n{alternative}\r\n--b\r\n{html}\r\n--b--\r\n"
+        );
+        assert_eq!(mail::plain(raw.as_bytes()).unwrap().trim(), expected);
+    }
+    let huge = format!(
+        "Content-Type: text/html\r\n\r\n<p>{}</p>",
+        "a".repeat(2 * 1024 * 1024)
+    );
+    assert_eq!(mail::plain(huge.as_bytes()), Err(Error::Limit));
+}
+#[test]
 fn mime_limits() {
     assert_eq!(
         mail::plain(b"Content-Type: text/html\r\n\r\n<img src='https://example.test'>"),
@@ -241,7 +257,10 @@ struct Server {
 }
 impl Server {
     async fn new() -> Self {
-        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        Self::for_host("127.0.0.1").await
+    }
+    async fn for_host(host: &str) -> Self {
+        let cert = rcgen::generate_simple_self_signed(vec![host.into()]).unwrap();
         let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
         #[expect(deprecated, reason = "Same provider as backend")]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -758,6 +777,23 @@ impl SaveTarget for Staged {
     }
 }
 #[tokio::test]
+async fn empty_body_keeps_attachment_access() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<img src='https://example.test/x'>\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=sample.bin\r\n\r\nabc\r\n--b--\r\n";
+    let reply = format!("* 1 FETCH (UID 3 BODY[] {{{}}}\r\n{raw})\r\n", raw.len());
+    let steps = [
+        ("EXAMINE \"INBOX\"", SELECT),
+        ("UID FETCH 3 (UID BODY.PEEK[])", reply.as_str()),
+    ];
+    assert_eq!(s.exchange(&steps, app.get_message(1)).await.unwrap(), "");
+    let parts = app.cached_attachments(1).await.unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].name, "sample.bin");
+    assert_eq!(app.cached_body(1).await.unwrap(), "");
+}
+#[tokio::test]
 async fn attachment_only_on_request() {
     let f = Temp::new();
     let s = Server::new().await;
@@ -822,6 +858,91 @@ fn upgrade_v1_is_atomic() {
 
 mod sending;
 
+#[tokio::test]
+async fn netease_id_over_local_proxy() {
+    let f = Temp::new();
+    let server = Server::for_host("imap.163.com").await;
+    let app = Backend::new(f.db(), server.tls.clone());
+    let proxy = Route::Http(server.listener.local_addr().unwrap());
+    let id = app
+        .add_provider("fixture@163.com".into(), proxy, "dummy".into())
+        .await
+        .unwrap();
+    let serve = async {
+        let mut socket = BufReader::new(server.listener.accept().await.unwrap().0);
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("CONNECT imap.163.com:993 "));
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+        let mut io = BufReader::new(server.accept.accept(socket).await.unwrap());
+        io.write_all(b"* OK ready\r\n").await.unwrap();
+        for (verb, reply) in [
+            ("LOGIN ", ""),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 ID\r\n"),
+            ("ID (", "* ID NIL\r\n"),
+            ("LIST ", "* LIST () \"/\" \"INBOX\"\r\n"),
+            ("EXAMINE ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n"),
+        ] {
+            line.clear();
+            io.read_line(&mut line).await.unwrap();
+            let (tag, cmd) = line.split_once(' ').unwrap();
+            assert!(cmd.starts_with(verb));
+            if verb == "ID (" {
+                assert!(
+                    cmd.contains("Lite Mail") && !cmd.contains("fixture") && !cmd.contains("dummy")
+                );
+            }
+            io.write_all(format!("{reply}{tag} OK done\r\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(serve, app.refresh(id, "INBOX")).1.unwrap();
+    })
+    .await
+    .unwrap();
+}
+#[tokio::test]
+async fn netease_presets() {
+    let f = Temp::new();
+    let server = Server::new().await;
+    let app = Backend::new(f.db(), server.tls.clone());
+    for domain in ["163.com", "126.com", "yeah.net"] {
+        let address = format!("test@{}", domain.to_ascii_uppercase());
+        assert!(Config::qq(address.clone(), Route::Direct).is_err());
+        let id = app
+            .add_provider(address, Route::Direct, "dummy".into())
+            .await
+            .unwrap();
+        let login = app.0.store.login(id).unwrap();
+        assert_eq!(login.config.imap_host, format!("imap.{domain}"));
+        assert_eq!(login.config.smtp_host, format!("smtp.{domain}"));
+        assert_eq!((login.config.imap_port, login.config.smtp_port), (993, 465));
+        app.update_connection(id, login.version, Route::Direct, Some("replacement".into()))
+            .await
+            .unwrap();
+        assert!(app.0.store.login(id).unwrap().password.as_str() == "replacement");
+    }
+    for bad in [
+        "test@163.com.test",
+        "test@imap.163.com",
+        "test@127.0.0.1",
+        "test@yeah.net:1234",
+    ] {
+        assert_eq!(
+            Config::provider(bad.into(), Route::Direct),
+            Err(Error::Invalid)
+        );
+    }
+}
 #[tokio::test]
 async fn qq_onboarding_and_local_summary() {
     let f = Temp::new();
