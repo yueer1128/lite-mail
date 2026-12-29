@@ -508,6 +508,15 @@ impl Store {
                     )?;
                 }
             }
+            Change::Batch(rows) => {
+                let mut update =
+                    tx.prepare("UPDATE messages SET seen=?,starred=? WHERE id=? AND account=?")?;
+                for (mid, flags) in rows {
+                    if update.execute(params![flags.seen, flags.starred, mid, id])? != 1 {
+                        return Err(Error::Stale);
+                    }
+                }
+            }
             Change::Flags(mid, flags) => {
                 if tx.execute(
                     "UPDATE messages SET seen=?,starred=? WHERE id=? AND account=?",

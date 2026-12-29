@@ -295,6 +295,7 @@ fn main() {
             actions::probe,
             actions::remove_account,
             actions::change_message,
+            actions::batch_flags,
             actions::download_file,
             editor::drafts,
             editor::compose,

@@ -323,11 +323,21 @@ impl Core {
                     return Ok(Change::Moved(*id));
                 }
                 let (add, flag) = match edit {
+                    Edit::Batch(MessageFlag::Seen, v, _) => (*v, r"\Seen"),
+                    Edit::Batch(MessageFlag::Starred, v, _) => (*v, r"\Flagged"),
                     Edit::Seen(v) => (*v, r"\Seen"),
                     Edit::Starred(v) => (*v, r"\Flagged"),
                     Edit::Trash => return Err(Error::Unsupported),
                 };
                 let sign = if add { '+' } else { '-' };
+                let uid = if let Edit::Batch(_, _, rows) = edit {
+                    rows.iter()
+                        .map(|(_, u)| u.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                } else {
+                    uid
+                };
                 // The streaming STORE helper discards tagged NO/BAD. Require tagged OK.
                 session
                     .run_command_and_check_ok(format!(
@@ -335,6 +345,30 @@ impl Core {
                     ))
                     .await?;
                 let mut items = session.uid_fetch(uid, "(UID FLAGS)").await?;
+                if let Edit::Batch(kind, want, rows) = edit {
+                    let mut confirmed = vec![];
+                    let mut received = std::collections::HashSet::new();
+                    while let Some(item) = items.try_next().await? {
+                        let u = item.uid.ok_or(Error::Protocol)?;
+                        let &(mid, _) =
+                            rows.iter().find(|(_, n)| *n == u).ok_or(Error::Protocol)?;
+                        if !received.insert(u) {
+                            return Err(Error::Protocol);
+                        }
+                        let flags = Flags {
+                            seen: item.flags().any(|f| f == Flag::Seen),
+                            starred: item.flags().any(|f| f == Flag::Flagged),
+                        };
+                        if (match kind {
+                            MessageFlag::Seen => flags.seen,
+                            MessageFlag::Starred => flags.starred,
+                        }) == *want
+                        {
+                            confirmed.push((mid, flags));
+                        }
+                    }
+                    return Ok(Change::Batch(confirmed));
+                }
                 let item = items.try_next().await?.ok_or(Error::Stale)?;
                 if item.uid != Some(loc.uid) || items.try_next().await?.is_some() {
                     return Err(Error::Stale);

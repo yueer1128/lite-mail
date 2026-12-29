@@ -70,6 +70,32 @@ pub async fn probe(
 }
 
 #[tauri::command]
+pub async fn batch_flags(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    messages: Vec<String>,
+    action: String,
+    value: bool,
+) -> Reply<Vec<(String, bool, bool)>> {
+    let flag = match action.as_str() {
+        "seen" => MessageFlag::Seen,
+        "starred" => MessageFlag::Starred,
+        _ => return Err(Error::Invalid.into()),
+    };
+    if messages.len() > 50 {
+        return Err(Error::Limit.into());
+    }
+    let ids = messages.iter().map(|m| id(m)).collect::<Reply<Vec<_>>>()?;
+    Ok(app
+        .backend
+        .batch_flags(id(&account)?, id(&version)?, ids, flag, value)
+        .await?
+        .into_iter()
+        .map(|(mid, f)| (mid.to_string(), f.seen, f.starred))
+        .collect())
+}
+#[tauri::command]
 pub async fn change_message(
     app: State<'_, Desktop>,
     account: String,

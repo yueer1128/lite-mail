@@ -77,7 +77,7 @@ window.mailUpdate=async(id,count,status)=>{
       $("arrivals").hidden=false;
     }
     // Never dismiss a message, clear a search, or jump a scrolled list.
-    if(!busy&&!current&&folder==="INBOX"&&(!account||account===id)&&
+    if(!busy&&!selecting&&!current&&folder==="INBOX"&&(!account||account===id)&&
        !$("search").value&&!$("scroll").scrollTop&&$("rows").childElementCount<=50)await list();
   }catch(e){$("notice").textContent=why(e)}
 };

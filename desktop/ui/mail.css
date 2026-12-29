@@ -34,7 +34,17 @@ input,select{padding:8px 12px;background:var(--side);width:100%;min-width:0}
 #sidebar footer{margin-top:0}
 #schedule input{width:16px;height:16px;min-height:0;vertical-align:middle;margin:0 10px 0 0;accent-color:var(--accent)}
 #arrivals{background:var(--selected);color:var(--accent);border-radius:0;font-size:13px}
-#coverage{padding:12px 18px;border-bottom:1px solid var(--line)}
+#listInfo,#batch>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#listInfo{padding:5px 12px 5px 16px;min-height:44px;border-bottom:1px solid var(--line)}
+#selectMode,#batch{font-size:13px}
+#selectMode,#pickPage,#clearPicks{color:var(--accent);white-space:nowrap;padding:4px 6px}
+#batch{padding:4px 14px 10px;border-bottom:1px solid var(--line)}
+#batch select{margin:0;padding:6px 10px}
+#applyBatch{white-space:nowrap;padding:6px 14px}
+.row[aria-pressed] .avatar{background:none;color:transparent;border:1px solid var(--muted);width:21px;height:21px;border-radius:6px;justify-self:center;position:relative}
+.row[aria-pressed=true]{background:var(--selected)}
+.row[aria-pressed=true] .avatar{background:var(--accent);border-color:var(--accent)}
+.row[aria-pressed=true] .avatar::after{content:"✓";position:absolute;color:var(--on)}
 #notice:not(:empty),#problem:not(:empty){padding:12px 16px;color:var(--accent);overflow-wrap:anywhere}
 .row{width:100%;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:4px 11px;text-align:left;border-radius:0;padding:10px 16px;border-bottom:1px solid var(--line);align-items:center}
 .row[aria-current=true]{background:var(--selected)}

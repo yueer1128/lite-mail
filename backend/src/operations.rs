@@ -55,6 +55,7 @@ pub trait SaveTarget: Write + Send + 'static {
     fn commit(self) -> std::io::Result<()>;
 }
 pub(super) enum Edit {
+    Batch(MessageFlag, bool, Vec<(i64, u32)>),
     Seen(bool),
     Starred(bool),
     Trash,
@@ -65,6 +66,7 @@ pub(super) enum PartRequest {
     Save(u32),
 }
 pub(super) enum Outcome {
+    Batch(Vec<(i64, Flags)>),
     Page(u32),
     Done,
     Flags(Flags),
@@ -182,6 +184,52 @@ impl Backend {
         self.operation(id, |loc| Request::Page(loc.folder.clone(), Some(loc)))
             .await?;
         Ok(())
+    }
+    /// A single STORE command must never span mailboxes or UID epochs.
+    pub async fn batch_flags(
+        &self,
+        account: i64,
+        version: i64,
+        ids: Vec<i64>,
+        flag: MessageFlag,
+        value: bool,
+    ) -> Result<Vec<(i64, Flags)>> {
+        if ids.is_empty()
+            || ids.len() > 50
+            || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+        {
+            return Err(Error::Invalid);
+        }
+        let mut state = self.0.state.lock().await;
+        let request = self
+            .0
+            .local(move |db| {
+                db.checked_config(account, version)?;
+                let first = db.location(ids[0])?;
+                if first.account != account {
+                    return Err(Error::Stale);
+                }
+                let mut rows = vec![(ids[0], first.uid)];
+                for &id in &ids[1..] {
+                    let loc = db.location(id)?;
+                    if loc.account != account
+                        || loc.folder != first.folder
+                        || loc.validity != first.validity
+                    {
+                        return Err(Error::Stale);
+                    }
+                    rows.push((id, loc.uid));
+                }
+                Ok(Request::Edit(ids[0], first, Edit::Batch(flag, value, rows)))
+            })
+            .await?;
+        let token = state.token(account)?;
+        let gate = state.gate(account);
+        drop(state);
+        match self.0.run(account, request, token, Some(gate)).await? {
+            Outcome::Batch(rows) => Ok(rows),
+            _ => Err(Error::Protocol),
+        }
     }
     pub async fn set_flags(&self, id: i64, flag: MessageFlag, value: bool) -> Result<Flags> {
         self.set_flags_checked(id, flag, value, None).await

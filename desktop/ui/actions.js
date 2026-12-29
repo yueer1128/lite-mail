@@ -203,6 +203,8 @@ document.addEventListener("keydown",e=>{
     }
   }else if(e.key==="Escape"&&document.body.matches(".single.reading")){
     e.preventDefault();$("back").click();
+  }else if(e.key==="Escape"&&selecting){
+    e.preventDefault();selectRows(false);
   }else if(e.key==="Escape"&&$("search").value){
     e.preventDefault();clearTimeout(timer);$("search").value="";list();
   }
@@ -266,3 +268,106 @@ document.addEventListener("keydown",e=>{
   $("fileDone").onclick=()=>panel.close();
   panel.onclose=()=>{seq++;clearTimeout(pending);entries.replaceChildren();search.value=""};
 })();
+
+const pickedRows=()=>[...$("rows").querySelectorAll('[aria-pressed="true"]')];
+function updatePicks(){
+  const count=pickedRows().length;
+  $("picked").textContent="已选 "+count+" / 50";
+  $("applyBatch").disabled=busy||!count;
+  $("clearPicks").disabled=!count;
+  $("pickPage").textContent="选前 "+Math.min(50,$("rows").childElementCount)+" 封";
+}
+function togglePick(el){
+  if(batchRunning)return;
+  const add=el.getAttribute("aria-pressed")!=="true";
+  if(add&&pickedRows().length>=50){
+    $("picked").textContent="最多选 50 封";
+    return;
+  }
+  el.setAttribute("aria-pressed",String(add));
+  updatePicks();
+}
+function selectRows(active){
+  selecting=active;
+  $("batch").hidden=!active;
+  $("selectMode").textContent=active?"退出多选":"多选";
+  if(active)showEmpty("批量整理邮件","选择列表中的邮件，再选择已读或星标操作。");
+  else showEmpty("选择一封邮件","预览不会自动标为已读，远程图片已阻止。");
+  for(const el of $("rows").children){
+    el.removeAttribute("aria-current");
+    if(active)el.setAttribute("aria-pressed","false");
+    else el.removeAttribute("aria-pressed");
+  }
+  updatePicks();
+}
+$("selectMode").onclick=()=>{if(!batchRunning)selectRows(!selecting)};
+$("pickPage").onclick=()=>{
+  [...$("rows").children].forEach((el,i)=>el.setAttribute("aria-pressed",String(i<50)));
+  updatePicks();
+};
+$("clearPicks").onclick=()=>{
+  for(const el of pickedRows())el.setAttribute("aria-pressed","false");
+  updatePicks();
+};
+document.addEventListener("keydown",e=>{
+  if(!selecting||e.isComposing||composing||document.querySelector("dialog[open]")||e.target===$("search"))return;
+  if(e.ctrlKey&&e.key.toLowerCase()==="a"){e.preventDefault();$("pickPage").click()}
+});
+$("applyBatch").onclick=async()=>{
+  if(batchRunning||!selecting||busy)return;
+  const selected=pickedRows();
+  if(!selected.length||selected.length>50)return;
+  const choice=$("batchAction").value;
+  const action=choice.endsWith("starred")?"starred":"seen",value=!choice.startsWith("un");
+  const groups=new Map();
+  for(const el of selected){
+    const m=rowData.get(el);
+    if(!groups.has(m.account_id))groups.set(m.account_id,[]);
+    groups.get(m.account_id).push(el);
+  }
+  const batches=[...groups].map(([id,rows])=>({target:versioned(id),name:address(id),rows}));
+  const scope=batches.map(({name,rows})=>name+" · "+rows.length+" 封").join("\n");
+  const label=$("batchAction").selectedOptions[0].textContent;
+  const seq=generation;
+  batchRunning=true;
+  const progress=$("batchProgress");
+  let stop=false,done=0,attempted=0,reason="";
+  try{
+    if(!await ask(label+"（"+selected.length+" 封）？",scope+"\n此操作会修改服务器上的邮件标记。"))return;
+    if(seq!==generation||!selecting||busy)return;
+    const cancel=()=>{stop=true;$("stopBatch").disabled=true};
+    $("stopBatch").disabled=false;
+    $("stopBatch").hidden=groups.size<2;
+    $("stopBatch").onclick=cancel;
+    progress.oncancel=e=>{e.preventDefault();cancel()};
+    progress.showModal();
+    for(const {target,name,rows} of batches){
+      if(stop)break;
+      attempted+=rows.length;
+      $("batchStatus").textContent="正在处理 "+name+" · 已确认 "+done+" / "+selected.length;
+      try{
+        const result=await invoke("batch_flags",{...target,messages:rows.map(el=>el.dataset.mid),action,value});
+        const confirmed=new Map(result.map(([mid,seen,starred])=>[mid,{seen,starred}]));
+        for(const el of rows){
+          const m=rowData.get(el),flags=confirmed.get(m.id);
+          if(!flags)continue;
+          done++;
+          Object.assign(m,flags);
+          if((filter==="unread"&&m.seen)||(filter==="starred"&&!m.starred))el.remove();
+          else el.replaceWith(row(m));
+        }
+      }catch(e){if(!reason)reason=why(e)}
+    }
+    const left=selected.length-done;
+    if(!left)selectRows(false);else updatePicks();
+    $("notice").textContent="已确认 "+done+" 封。"+
+      (attempted<selected.length?"已停止，剩余 "+(selected.length-attempted)+" 封未提交。":"")+
+      (attempted>done?(attempted-done)+" 封未确认，请先刷新核对。"+reason:"")+
+      (left?"其余邮件已保留选择。":"");
+    if(!$("rows").childElementCount)await list();
+    accounts=await invoke("inboxes");
+    renderAccounts();
+    loadFolders();
+  }catch(e){$("notice").textContent=why(e)+" 请刷新核对。"}
+  finally{if(progress.open)progress.close();batchRunning=false}
+};

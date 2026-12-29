@@ -27,7 +27,11 @@
 <button data-filter="unread" aria-pressed="false">未读</button>
 <button data-filter="starred" aria-pressed="false">星标</button>
 </div>
-<div id="coverage"></div>
+<div id="listInfo"><div id="coverage"></div><button id="selectMode" hidden>多选</button></div>
+<div id="batch" hidden>
+<div><button id="pickPage">选前 50 封</button><span id="picked" role="status"></span><button id="clearPicks">清空</button></div>
+<div><select id="batchAction" aria-label="批量操作"><option value="seen">标为已读</option><option value="unseen">标为未读</option><option value="starred">加星</option><option value="unstarred">取消星标</option></select><button class="primary" id="applyBatch">应用</button></div>
+</div>
 <div role="status" id="notice"></div>
 <button id="arrivals" hidden></button>
 <div id="scroll"><div id="rows"></div><button id="more" hidden>加载更多</button><button id="older" hidden>联网加载更早邮件</button></div>
@@ -83,6 +87,7 @@
 <div id="probeResult" role="status"></div><div class="error" id="configError"></div>
 <div class="actions"><button id="remove">移除账号</button><button id="dismiss">取消</button><button id="probe">测试连接</button><button id="apply" class="primary">保存</button></div>
 </dialog>
+<dialog id="batchProgress"><h2>正在更新邮件</h2><p role="status" id="batchStatus"></p><div class="actions"><button id="stopBatch">完成当前账号后停止</button></div></dialog>
 <dialog id="library"><h2>草稿与发送记录</h2><p id="libraryScope"></p><div id="entries"></div><div class="actions"><button id="dismissLibrary">关闭</button></div></dialog>
 <dialog id="identity"><h2>选择发件邮箱</h2><div id="senders"></div><div class="actions"><button id="dismissIdentity">取消</button></div></dialog>
 <dialog id="confirm"><h2 id="question"></h2><p id="warning"></p><div class="actions"><button id="no">取消</button><button class="primary" id="yes">确认</button></div></dialog>

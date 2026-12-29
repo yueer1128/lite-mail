@@ -18,6 +18,7 @@
     "allow-probe",
     "allow-remove-account",
     "allow-change-message",
+    "allow-batch-flags",
     "allow-download-file",
     "allow-drafts",
     "allow-compose"

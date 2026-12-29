@@ -13,6 +13,7 @@ fn main() {
         "probe",
         "remove_account",
         "change_message",
+        "batch_flags",
         "download_file",
         "drafts",
         "compose",

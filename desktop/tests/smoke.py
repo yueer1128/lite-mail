@@ -238,6 +238,26 @@ def run(folder,empty=False,recovery=False):
         wait("document.querySelectorAll('.row').length===100")
         assert js("new Set([...document.querySelectorAll('.row')].map(e=>e.dataset.mid)).size")==100
         assert js("[...document.querySelectorAll('.row')].every((x,i)=>Number(x.dataset.mid)===5000-i)")
+        events.clear()
+        js("""$('selectMode').click();$('pickPage').click();$('rows').lastElementChild.click()""")
+        assert js("pickedRows().length===50 && !$('applyBatch').disabled && !current")
+        js("$('clearPicks').click()")
+        assert js("!pickedRows().length && $('applyBatch').disabled")
+        js("""$('rows').children[0].click();$('rows').children[1].click();
+              $('batchAction').value='unstarred';$('applyBatch').click()""")
+        assert js("$('question').textContent.includes('取消星标') && $('warning').textContent.includes('team3@') && $('warning').textContent.includes('team2@')")
+        js("$('no').click()")
+        wait("!batchRunning")
+        assert not events,events
+        # Both synthetic accounts lack credentials. Keep unconfirmed rows selected.
+        js("$('applyBatch').click();$('yes').click()")
+        wait("!batchRunning")
+        assert events.count('http://ipc.localhost/batch_flags')==2,events
+        assert js("pickedRows().length===2 && $('notice').textContent.includes('2 封未确认')")
+        assert js("invoke('batch_flags',{...versioned('3'),messages:['5000','5000'],action:'seen',value:true}).then(()=>false,e=>e.code==='INVALID_CONFIG')")
+        js("$('selectMode').click()")
+        assert js("!selecting && !pickedRows().length")
+        print('batch limit, cancellation, account grouping and failure retention passed',flush=True)
         # Hold one IPC response to prove that a late A cannot overwrite a newer B.
         js("""window.originalFetch=window.fetch;window.held=false;
             window.fetch=async(...args)=>{
@@ -273,6 +293,9 @@ def run(folder,empty=False,recovery=False):
         js("""$('search').value='正文 4998';
           $('search').dispatchEvent(new InputEvent('input',{bubbles:true}))""")
         wait("document.querySelectorAll('.row').length===1 && document.querySelector('.row').dataset.mid==='4998'")
+        js("""$('selectMode').click();$('pickPage').click();
+              $('rows').firstElementChild.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))""")
+        assert js("!selecting && $('search').value==='正文 4998' && $('rows').childElementCount===1")
         js("document.querySelector('#all').click()")
         wait("document.querySelectorAll('.row').length===50")
         js("document.querySelector('[data-filter=unread]').click()")

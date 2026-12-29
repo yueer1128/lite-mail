@@ -7,6 +7,8 @@ const system = matchMedia("(prefers-color-scheme:dark)");
 let theme = 0, accounts = [], account = null, current = null, next = null;
 let generation = 0, reading = 0, timer, busy = false;
 let filter="all";
+let selecting=false,batchRunning=false;
+const rowData=new WeakMap();
 let folder="INBOX",folderSeq=0,folderInfo=[],historyDone=false;
 // Decode IMAP modified UTF-7 for display only. Keep the server name as the key.
 function folderLabel(name){
@@ -82,6 +84,8 @@ function renderAccounts(){
   }
   $("scope").textContent=address(account)||"所有收件箱";
   $("refresh").disabled=busy||!accounts.length;
+  $("selectMode").disabled=busy;
+  if(selecting)$("applyBatch").disabled=busy||!pickedRows().length;
   $("search").disabled=!accounts.length;
   $("filters").hidden=!accounts.length;
   for(const key of ["settings","write","drafts","automatic","fileCenter"])$(key).disabled=!accounts.length;
@@ -119,13 +123,18 @@ function row(m){
     node("span","sender crop",sender),node("span","date",fmt(m.timestamp_s)),
     node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
     node("span","info crop",(m.seen?"已读":"未读")+" · "+address(m.account_id)));
-  el.onclick=()=>openBody(m,el);
+  rowData.set(el,m);
+  if(selecting)el.setAttribute("aria-pressed","false");
+  el.onclick=()=>selecting?togglePick(el):openBody(m,el);
   return el;
 }
 async function list(append=false){
   const seq=++generation, term=$("search").value.trim();
   $("older").hidden=$("more").hidden=true;
   if(!append){
+    selecting=false;
+    $("batch").hidden=$("selectMode").hidden=true;
+    $("selectMode").textContent="多选";
     next=null;
     $("rows").replaceChildren();
     $("scroll").scrollTop=0;
@@ -143,6 +152,8 @@ async function list(append=false){
     const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
     for(const item of page.items)if(!seen.has(item.id))$("rows").append(row(item));
     next=page.next;
+    $("selectMode").hidden=!$("rows").childElementCount;
+    if(selecting)updatePicks();
     $("more").hidden=!next;
     $("older").hidden=!!next||!account||!!term||filter!=="all"||!page.envelopes||historyDone;
     if(!$("rows").childElementCount){
@@ -266,6 +277,8 @@ $("back").onclick=()=>{
 $("all").onclick=()=>choose(null);
 $("search").oninput=e=>{
   clearTimeout(timer);
+  if(selecting)selectRows(false);
+  $("selectMode").hidden=true;
   generation++;
   $("more").hidden=true;
   if(!e.isComposing&&!composing)timer=setTimeout(()=>list(),180);

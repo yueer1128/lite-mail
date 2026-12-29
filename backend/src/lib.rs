@@ -145,6 +145,7 @@ enum Change {
     },
 
     Flags(i64, Flags),
+    Batch(Vec<(i64, Flags)>),
     Moved(i64),
     Content(i64, Option<String>, Vec<Attachment>, ThreadHeaders),
     Download(Vec<u8>),
@@ -489,6 +490,7 @@ impl Core {
         let outcome = match change {
             Change::Download(bytes) => return Ok(Outcome::Bytes(bytes)),
             Change::Flags(_, flags) => Outcome::Flags(flags),
+            Change::Batch(ref rows) => Outcome::Batch(rows.clone()),
             Change::Page { total, .. } => Outcome::Page(total),
             _ => Outcome::Done,
         };

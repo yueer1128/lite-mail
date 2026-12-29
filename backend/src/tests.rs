@@ -514,6 +514,104 @@ impl Server {
     }
 }
 #[tokio::test]
+async fn batch_scoped_partial_confirmation() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let (app, a) = s.backend(&f).await;
+    let db = &app.0.store;
+    let b = save(db, config(2));
+    db.commit(&db.login(a).unwrap(), page(7, 3), token())
+        .unwrap();
+    db.commit(&db.login(b).unwrap(), page(7, 1), token())
+        .unwrap();
+    let edit = |ids| app.batch_flags(a, 1, ids, MessageFlag::Seen, true);
+    for ids in [vec![], vec![1, 1], (1..=51).collect()] {
+        assert_eq!(edit(ids).await, Err(Error::Invalid));
+    }
+    assert_eq!(edit(vec![1, 4]).await, Err(Error::Stale));
+    let mut archive = page(7, 1);
+    if let Change::Page {
+        folders, folder, ..
+    } = &mut archive
+    {
+        folders.push("Archive".into());
+        *folder = "Archive".into();
+    }
+    db.commit(&db.login(a).unwrap(), archive, token()).unwrap();
+    let other = app.list_messages(Some(a), "Archive", None).await.unwrap();
+    assert_eq!(edit(vec![1, other[0].id]).await, Err(Error::Stale));
+    let stale = (
+        "SELECT \"INBOX\"",
+        "* 1 EXISTS\r\n* OK [UIDVALIDITY 8] replaced\r\n",
+    );
+    assert_eq!(
+        s.exchange(&[stale], edit(vec![1, 2])).await,
+        Err(Error::Stale)
+    );
+    assert_eq!(
+        app.batch_flags(a, 2, vec![1], MessageFlag::Seen, true)
+            .await,
+        Err(Error::AccountChanged)
+    );
+    let select = ("SELECT \"INBOX\"", SELECT);
+    let changed = s
+        .exchange(
+            &[
+                select,
+                (r"UID STORE 3,6,9 +FLAGS.SILENT (\Seen)", ""),
+                (
+                    "UID FETCH 3,6,9 (UID FLAGS)",
+                    "* 3 FETCH (UID 9 FLAGS ())\r\n* 1 FETCH (UID 3 FLAGS (\\Seen \\Flagged))\r\n",
+                ),
+            ],
+            edit(vec![1, 2, 3]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        changed,
+        vec![(
+            1,
+            Flags {
+                seen: true,
+                starred: true
+            }
+        )]
+    );
+    assert_eq!(
+        s.exchange(
+            &[select, (r"UID STORE 3 -FLAGS.SILENT (\Flagged)", "NO")],
+            app.batch_flags(a, 1, vec![1], MessageFlag::Starred, false)
+        )
+        .await,
+        Err(Error::Protocol)
+    );
+    let rows = app.list_messages(None, "INBOX", None).await.unwrap();
+    assert_eq!(rows.iter().filter(|m| m.seen && m.starred).count(), 1);
+    assert!(
+        rows.iter()
+            .filter(|m| m.id != 1)
+            .all(|m| !m.seen && !m.starred)
+    );
+    let cleared = s
+        .exchange(
+            &[
+                select,
+                (r"UID STORE 3,6 -FLAGS.SILENT (\Flagged)", ""),
+                (
+                    "UID FETCH 3,6 (UID FLAGS)",
+                    "* 2 FETCH (UID 6 FLAGS ())\r\n* 1 FETCH (UID 3 FLAGS (\\Seen))\r\n",
+                ),
+            ],
+            app.batch_flags(a, 1, vec![1, 2], MessageFlag::Starred, false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.len(), 2);
+    let rows = app.list_messages(Some(a), "INBOX", None).await.unwrap();
+    assert!(rows.iter().all(|m| !m.starred && m.seen == (m.id == 1)));
+}
+#[tokio::test]
 async fn writes_require_valid_uid_and_safe_move() {
     let f = Temp::new();
     let s = Server::new().await;
