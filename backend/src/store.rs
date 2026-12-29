@@ -616,13 +616,15 @@ impl Store {
                     return Err(Error::Stale);
                 }
             }
-            Change::Moved(mid) => {
-                if tx.execute(
-                    "DELETE FROM messages WHERE id=? AND account=?",
-                    params![mid, id],
-                )? != 1
-                {
-                    return Err(Error::Stale);
+            Change::Moved(ids) => {
+                for mid in ids {
+                    if tx.execute(
+                        "DELETE FROM messages WHERE id=? AND account=?",
+                        params![mid, id],
+                    )? != 1
+                    {
+                        return Err(Error::Stale);
+                    }
                 }
             }
             Change::Page {

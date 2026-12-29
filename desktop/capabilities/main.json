@@ -21,6 +21,7 @@
     "allow-clear-cached-bodies",
     "allow-change-message",
     "allow-batch-flags",
+    "allow-batch-move",
     "allow-download-file",
     "allow-drafts",
     "allow-compose"

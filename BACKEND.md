@@ -556,6 +556,10 @@ SQLite 版本 4 按账号、文件夹和 UIDVALIDITY 保存同步范围，与信
 
 本地通过 40 项后端库测试、9 项回环测试和 3 项桌面测试。新增模拟测试覆盖移出和移回收件箱、同目录、重名、不可选、版本过期及服务器拒绝。未在真实邮箱执行移动。
 
+### 阶段 16 · 批量归档、移至废纸篓和移动到文件夹
+
+多选最多 50 封。按账号分别选择目标并汇总确认，可在账号之间停止。后端核对账号版本、源目录、UIDVALIDITY、目标及全部 UID 后，每个账号发一条 UID MOVE。移动后仅清理已确认离开源目录的记录，其他邮件保留选择供刷新核对。删除使用废纸篓，不执行永久删除。通过 41 项库测试、9 项回环测试、3 项桌面测试和桌面构建。新增模拟测试覆盖部分成功、缺少 UID 和拒绝移动。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

@@ -322,6 +322,7 @@ fn main() {
             actions::clear_cached_bodies,
             actions::change_message,
             actions::batch_flags,
+            actions::batch_move,
             actions::download_file,
             editor::drafts,
             editor::compose,

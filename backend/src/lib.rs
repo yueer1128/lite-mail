@@ -148,7 +148,7 @@ enum Change {
 
     Flags(i64, Flags),
     Batch(Vec<(i64, Flags)>),
-    Moved(i64),
+    Moved(Vec<i64>),
     Content(
         i64,
         Option<String>,
@@ -553,6 +553,7 @@ impl Core {
             Change::Download(bytes) => return Ok(Outcome::Bytes(bytes)),
             Change::Flags(_, flags) => Outcome::Flags(flags),
             Change::Batch(ref rows) => Outcome::Batch(rows.clone()),
+            Change::Moved(ref ids) => Outcome::Moved(ids.clone()),
             Change::Page { total, .. } => Outcome::Page(total),
             _ => Outcome::Done,
         };

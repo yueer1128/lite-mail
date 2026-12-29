@@ -16,6 +16,7 @@ fn main() {
         "clear_cached_bodies",
         "change_message",
         "batch_flags",
+        "batch_move",
         "download_file",
         "drafts",
         "compose",

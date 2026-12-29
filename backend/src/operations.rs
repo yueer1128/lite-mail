@@ -59,9 +59,9 @@ pub(super) enum Edit {
     Batch(MessageFlag, bool, Vec<(i64, u32)>),
     Seen(bool),
     Starred(bool),
-    Move(MoveTarget),
+    Move(MoveTarget, Vec<(i64, u32)>),
 }
-pub(super) enum MoveTarget {
+pub enum MoveTarget {
     Trash,
     Archive,
     Folder(String),
@@ -72,6 +72,7 @@ pub(super) enum PartRequest {
     Save(u32),
 }
 pub(super) enum Outcome {
+    Moved(Vec<i64>),
     Batch(Vec<(i64, Flags)>),
     Page(u32),
     Done,
@@ -217,6 +218,43 @@ impl Backend {
         flag: MessageFlag,
         value: bool,
     ) -> Result<Vec<(i64, Flags)>> {
+        match self
+            .batch_edit(account, version, ids, move |rows| {
+                Edit::Batch(flag, value, rows)
+            })
+            .await?
+        {
+            Outcome::Batch(rows) => Ok(rows),
+            _ => Err(Error::Protocol),
+        }
+    }
+    pub async fn batch_move(
+        &self,
+        account: i64,
+        version: i64,
+        ids: Vec<i64>,
+        target: MoveTarget,
+    ) -> Result<Vec<i64>> {
+        if let MoveTarget::Folder(name) = &target
+            && (name.is_empty() || name.len() > 1024 || name.contains(char::is_control))
+        {
+            return Err(Error::Invalid);
+        }
+        match self
+            .batch_edit(account, version, ids, move |rows| Edit::Move(target, rows))
+            .await?
+        {
+            Outcome::Moved(ids) => Ok(ids),
+            _ => Err(Error::Protocol),
+        }
+    }
+    async fn batch_edit(
+        &self,
+        account: i64,
+        version: i64,
+        ids: Vec<i64>,
+        edit: impl FnOnce(Vec<(i64, u32)>) -> Edit + Send + 'static,
+    ) -> Result<Outcome> {
         if ids.is_empty()
             || ids.len() > 50
             || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
@@ -243,16 +281,13 @@ impl Backend {
                     }
                     rows.push((id, loc.uid));
                 }
-                Ok(Request::Edit(ids[0], first, Edit::Batch(flag, value, rows)))
+                Ok(Request::Edit(ids[0], first, edit(rows)))
             })
             .await?;
         let token = state.token(account)?;
         let gate = state.gate(account);
         drop(state);
-        match self.0.run(account, request, token, Some(gate)).await? {
-            Outcome::Batch(rows) => Ok(rows),
-            _ => Err(Error::Protocol),
-        }
+        self.0.run(account, request, token, Some(gate)).await
     }
     pub async fn set_flags(&self, id: i64, flag: MessageFlag, value: bool) -> Result<Flags> {
         self.set_flags_checked(id, flag, value, None).await
@@ -308,7 +343,8 @@ impl Backend {
         target: MoveTarget,
     ) -> Result<()> {
         self.checked_operation(id, expected, |loc| {
-            Request::Edit(id, loc, Edit::Move(target))
+            let uid = loc.uid;
+            Request::Edit(id, loc, Edit::Move(target, vec![(id, uid)]))
         })
         .await?;
         Ok(())

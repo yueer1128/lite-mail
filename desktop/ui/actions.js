@@ -124,11 +124,11 @@ function changeMessage(target,message,action,value,destination=null){
 }
 async function chooseDestination(m,el){
   const folders=await invoke("folders",{account:m.account_id});
-  if(current!==el||!el.isConnected)return;
+  if(el&&(current!==el||!el.isConnected))return;
   const names=new Set(["INBOX",...folders.map(f=>f.name)]);
   names.delete(folder);
   if(!names.size){
-    $("actionError").textContent="没有其他可用文件夹，请刷新邮箱后重试。";
+    $(el?"actionError":"notice").textContent="没有其他可用文件夹，请刷新邮箱后重试。";
     return;
   }
   const picker=$("moveDialog"),select=$("destination");
@@ -396,7 +396,7 @@ function selectRows(active){
   selecting=active;
   $("batch").hidden=!active;
   $("selectMode").textContent=active?"退出多选":"多选";
-  if(active)showEmpty("批量整理邮件","选择列表中的邮件，再选择已读或星标操作。");
+  if(active)showEmpty("批量整理邮件","选择最多 50 封邮件，再选择标记、归档或移动操作。");
   else showEmpty("选择一封邮件","可在「收信与阅读」中设置已读方式。远程图片已阻止。");
   for(const el of $("rows").children){
     el.removeAttribute("aria-current");
@@ -423,6 +423,7 @@ $("applyBatch").onclick=async()=>{
   const selected=pickedRows();
   if(!selected.length||selected.length>50)return;
   const choice=$("batchAction").value;
+  const moving=["archive","trash","move"].includes(choice);
   const action=choice.endsWith("starred")?"starred":"seen",value=!choice.startsWith("un");
   const groups=new Map();
   for(const el of selected){
@@ -438,7 +439,14 @@ $("applyBatch").onclick=async()=>{
   const progress=$("batchProgress");
   let stop=false,done=0,attempted=0,reason="";
   try{
-    if(!await ask(label+"（"+selected.length+" 封）？",scope+"\n此操作会修改服务器上的邮件标记。"))return;
+    if(choice==="move"){
+      for(const b of batches){
+        b.destination=await chooseDestination({account_id:b.target.account,subject:b.rows.length+" 封邮件"},null);
+        if(!b.destination||seq!==generation)return;
+      }
+    }
+    const destinations=choice==="move"?batches.map(b=>b.name+" · "+b.rows.length+" 封 → "+folderLabel(b.destination)).join("\n"):scope;
+    if(!await ask(label+"（"+selected.length+" 封）？",destinations+(moving?"\n将移动服务器上的邮件。刷新目标文件夹后可查看。":"\n此操作会修改服务器上的邮件标记。")))return;
     if(seq!==generation||!selecting||busy)return;
     const cancel=()=>{stop=true;$("stopBatch").disabled=true};
     $("stopBatch").disabled=false;
@@ -446,11 +454,16 @@ $("applyBatch").onclick=async()=>{
     $("stopBatch").onclick=cancel;
     progress.oncancel=e=>{e.preventDefault();cancel()};
     progress.showModal();
-    for(const {target,name,rows} of batches){
+    for(const {target,name,rows,destination} of batches){
       if(stop)break;
       attempted+=rows.length;
       $("batchStatus").textContent="正在处理 "+name+" · 已确认 "+done+" / "+selected.length;
       try{
+        if(moving){
+          const moved=new Set(await invoke("batch_move",{...target,messages:rows.map(el=>el.dataset.mid),action:choice,destination}));
+          for(const el of rows)if(moved.has(el.dataset.mid)){el.remove();done++}
+          continue;
+        }
         const result=await invoke("batch_flags",{...target,messages:rows.map(el=>el.dataset.mid),action,value});
         const confirmed=new Map(result.map(([mid,seen,starred])=>[mid,{seen,starred}]));
         for(const el of rows){

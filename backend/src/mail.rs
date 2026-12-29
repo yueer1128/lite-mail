@@ -307,7 +307,7 @@ impl Core {
                 use super::operations::MoveTarget;
                 use async_imap::types::NameAttribute;
                 let mut destination = None;
-                if let Edit::Move(target) = edit {
+                if let Edit::Move(target, _) = edit {
                     let same_folder = |a: &str, b: &str| {
                         a == b
                             || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
@@ -356,30 +356,33 @@ impl Core {
                     return Err(Error::Stale);
                 }
                 let uid = loc.uid.to_string();
-                if let Some(name) = destination {
-                    if !session
-                        .uid_search(format!("UID {uid}"))
-                        .await?
-                        .contains(&loc.uid)
-                    {
+                if let (Some(name), Edit::Move(_, rows)) = (destination, edit) {
+                    let set = rows
+                        .iter()
+                        .map(|(_, u)| u.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let before = session.uid_search(format!("UID {set}")).await?;
+                    if before.len() != rows.len() || rows.iter().any(|(_, u)| !before.contains(u)) {
                         return Err(Error::Stale);
                     }
-                    session.uid_mv(&uid, name).await?;
-                    if session
-                        .uid_search(format!("UID {uid}"))
-                        .await?
-                        .contains(&loc.uid)
-                    {
+                    session.uid_mv(&set, name).await?;
+                    let after = session.uid_search(format!("UID {set}")).await?;
+                    if !after.is_subset(&before) || after == before {
                         return Err(Error::Protocol);
                     }
-                    return Ok(Change::Moved(*id));
+                    return Ok(Change::Moved(
+                        rows.iter()
+                            .filter_map(|(id, u)| (!after.contains(u)).then_some(*id))
+                            .collect(),
+                    ));
                 }
                 let (add, flag) = match edit {
                     Edit::Batch(MessageFlag::Seen, v, _) => (*v, r"\Seen"),
                     Edit::Batch(MessageFlag::Starred, v, _) => (*v, r"\Flagged"),
                     Edit::Seen(v) => (*v, r"\Seen"),
                     Edit::Starred(v) => (*v, r"\Flagged"),
-                    Edit::Move(_) => return Err(Error::Unsupported),
+                    Edit::Move(..) => return Err(Error::Unsupported),
                 };
                 let sign = if add { '+' } else { '-' };
                 let uid = if let Edit::Batch(_, _, rows) = edit {

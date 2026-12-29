@@ -805,6 +805,60 @@ async fn clear_bodies_is_local_scoped_and_preserves_drafts() {
     assert_eq!(app.get_draft(key).await.unwrap().text, "keep me");
 }
 #[tokio::test]
+async fn batch_moves_confirm_only_missing_uids() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let (app, a) = s.backend(&f).await;
+    let db = &app.0.store;
+    db.commit(&db.login(a).unwrap(), page(7, 3), token())
+        .unwrap();
+    let caps = ("CAPABILITY", "* CAPABILITY IMAP4rev1 MOVE\r\n");
+    let list = (
+        "LIST \"\" *",
+        "* LIST (\\Archive) \"/\" \"Saved\"\r\n* LIST (\\Trash) \"/\" \"Bin\"\r\n* LIST () \"/\" \"Work\"\r\n",
+    );
+    let select = ("SELECT \"INBOX\"", SELECT);
+    let search = "UID SEARCH UID 3,6";
+    let edit = |target| app.batch_move(a, 1, vec![1, 2], target);
+    assert_eq!(
+        s.exchange(
+            &[caps, list, select, (search, "* SEARCH 3\r\n")],
+            edit(MoveTarget::Archive)
+        )
+        .await,
+        Err(Error::Stale)
+    );
+    for (target, name) in [
+        (MoveTarget::Trash, "Bin"),
+        (MoveTarget::Folder("Work".into()), "Work"),
+        (MoveTarget::Archive, "Saved"),
+    ] {
+        let cmd = format!("UID MOVE 3,6 \"{name}\"");
+        let partial = name == "Saved";
+        let result = s
+            .exchange(
+                &[
+                    caps,
+                    list,
+                    select,
+                    (search, "* SEARCH 3 6\r\n"),
+                    (&cmd, if partial { "" } else { "NO" }),
+                    (search, "* SEARCH 6\r\n"),
+                ][..if partial { 6 } else { 5 }],
+                edit(target),
+            )
+            .await;
+        if partial {
+            assert_eq!(result, Ok(vec![1]))
+        } else {
+            assert!(result.is_err())
+        }
+    }
+    let remaining = app.list_messages(None, "INBOX", None).await.unwrap();
+    assert_eq!(remaining.iter().map(|m| m.id).collect::<Vec<_>>(), [3, 2]);
+}
+
+#[tokio::test]
 async fn batch_scoped_partial_confirmation() {
     let f = Temp::new();
     let s = Server::new().await;

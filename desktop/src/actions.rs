@@ -82,6 +82,34 @@ pub async fn probe(
 }
 
 #[tauri::command]
+pub async fn batch_move(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    messages: Vec<String>,
+    action: String,
+    destination: Option<String>,
+) -> Reply<Vec<String>> {
+    use lite_mail::MoveTarget;
+    let target = match action.as_str() {
+        "archive" => MoveTarget::Archive,
+        "trash" => MoveTarget::Trash,
+        "move" => MoveTarget::Folder(destination.ok_or(Error::Invalid)?),
+        _ => return Err(Error::Invalid.into()),
+    };
+    if messages.len() > 50 {
+        return Err(Error::Limit.into());
+    }
+    let ids = messages.iter().map(|m| id(m)).collect::<Reply<Vec<_>>>()?;
+    Ok(app
+        .backend
+        .batch_move(id(&account)?, id(&version)?, ids, target)
+        .await?
+        .into_iter()
+        .map(|i| i.to_string())
+        .collect())
+}
+#[tauri::command]
 pub async fn batch_flags(
     app: State<'_, Desktop>,
     account: String,
