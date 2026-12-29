@@ -292,6 +292,19 @@ pub async fn download_file(
         .await?)
 }
 
+#[tauri::command]
+pub async fn cache_limit(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    mib: u32,
+) -> Reply<usize> {
+    Ok(app
+        .backend
+        .cache_limit(id(&account)?, id(&version)?, mib)
+        .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,17 +325,4 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [0, 255, 42]);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
-}
-
-#[tauri::command]
-pub async fn cache_limit(
-    app: State<'_, Desktop>,
-    account: String,
-    version: String,
-    mib: u32,
-) -> Reply<usize> {
-    Ok(app
-        .backend
-        .cache_limit(id(&account)?, id(&version)?, mib)
-        .await?)
 }

@@ -2475,3 +2475,87 @@ fn large_mailbox_soak() {
         );
     }
 }
+
+#[test]
+fn offline_flags_coalesce_persist_and_expire_with_uid_epoch() {
+    let temp = Temp::new();
+    let db = temp.db();
+    let account = save(&db, config(1));
+    let login = db.login(account).unwrap();
+    db.commit(&login, page(1, 2), token()).unwrap();
+    for edit in [Edit::Seen(true), Edit::Seen(false), Edit::Starred(true)] {
+        let request = Request::Edit(1, db.location(1).unwrap(), edit);
+        db.apply_flags(account, &request, None, token()).unwrap();
+    }
+    drop(db);
+    let db = temp.db();
+    assert_eq!(db.summaries().unwrap()[0].pending_flags, 2);
+    db.commit(&login, page(1, 2), token()).unwrap();
+    let flags = db
+        .list(Some(account), "INBOX".into(), None)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == 1)
+        .unwrap();
+    assert!(!flags.seen && flags.starred);
+    let request = db.next_pending(account).unwrap().unwrap();
+    db.apply_flags(
+        account,
+        &request,
+        Some(vec![(
+            1,
+            Flags {
+                seen: false,
+                starred: true,
+            },
+        )]),
+        token(),
+    )
+    .unwrap();
+    assert_eq!(db.summaries().unwrap()[0].pending_flags, 1);
+    db.commit(&login, page(2, 2), token()).unwrap();
+    assert!(db.next_pending(account).unwrap().is_none());
+}
+
+#[test]
+fn cache_budget_removes_oldest_payload_and_invalidates_coverage() {
+    let temp = Temp::new();
+    let db = temp.db();
+    let account = save(&db, config(1));
+    let login = db.login(account).unwrap();
+    db.commit(&login, page(1, 2), token()).unwrap();
+    for mid in [1, 2] {
+        db.commit(
+            &login,
+            Change::Content(
+                mid,
+                Some(format!("body {mid}")),
+                vec![],
+                ThreadHeaders::default(),
+                vec![],
+            ),
+            token(),
+        )
+        .unwrap();
+    }
+    let count = || {
+        db.search(
+            Some(account),
+            "INBOX".into(),
+            String::new(),
+            InboxFilter::All,
+            None,
+        )
+        .unwrap()
+        .cached_bodies
+    };
+    assert_eq!(count(), 2);
+    let writer = rusqlite::Connection::open(&temp.0).unwrap();
+    writer
+        .execute("UPDATE body_usage SET bytes=40*1024*1024", [])
+        .unwrap();
+    assert_eq!(db.cache_limit(account, 1, 64).unwrap(), 1);
+    assert_eq!(count(), 1);
+    assert_eq!(db.body(1), Err(Error::NotCached));
+    assert_eq!(db.body(2).unwrap(), "body 2");
+}

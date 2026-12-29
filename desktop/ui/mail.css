@@ -135,6 +135,12 @@ aside,section{position:relative}
 .divider:is(:hover,:focus-visible,:active)::after{content:"";display:block;width:2px;height:100%;margin:auto;background:var(--accent)}
 .resizing{user-select:none;cursor:col-resize}
 #notice{max-height:24vh;overflow:auto}
+#config>.actions,dialog>form>.actions{position:sticky;bottom:-26px;background:var(--panel);padding:10px 0;z-index:2}
+#config .serverRow{align-items:end}
+#config #serverSummary{font-size:12px;line-height:1.5}
+#entries .actions{position:static;flex-wrap:wrap;margin:4px 0 14px}
+#entries .actions small{flex:1 1 160px;overflow-wrap:anywhere}
+@media(max-height:620px){#config>.actions,dialog>form>.actions{bottom:-16px}}
 #scroll{flex:1}
 #scope{font-size:17px}
 .date{font-variant-numeric:tabular-nums}

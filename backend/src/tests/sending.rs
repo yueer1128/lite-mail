@@ -141,6 +141,16 @@ async fn receive_reply_and_partial_acceptance() {
         assert!(wire.contains("In-Reply-To: <parent@example.test>"));
         assert!(wire.contains("References: <old@example.test> <parent@example.test>"));
         assert!(!wire.contains("blind@example.test") && !wire.contains("hidden@example.test"));
+        assert_eq!(
+            app.0.store.claim_sent_copy(b, op.clone()),
+            Err(Error::Stale)
+        );
+        let copy = app.0.store.claim_sent_copy(a, op.clone()).unwrap();
+        assert!(!copy.is_empty());
+        assert_eq!(
+            app.0.store.claim_sent_copy(a, op.clone()),
+            Err(Error::Blocked)
+        );
         assert!(app.send_status(b, op).await.is_err());
         assert_eq!(
             app.submit_draft(key, "again".into()).await.unwrap().state,
@@ -297,4 +307,34 @@ async fn cancel_refresh_keeps_submission_until_shutdown() {
     })
     .await
     .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn outgoing_payloads_are_protected_and_readable_after_restart() {
+    let temp = Temp::new();
+    let db = temp.db();
+    let account = save(&db, config(1));
+    let mut mail = draft();
+    mail.text = "private fixture for DPAPI".into();
+    let key = db.save_draft(account, None, mail.clone()).unwrap();
+    let reader = rusqlite::Connection::open(&temp.0).unwrap();
+    let (content, attachment): (Vec<u8>, Vec<u8>) = reader
+        .query_row(
+            "SELECT content,data FROM drafts JOIN draft_files ON draft=id WHERE id=?",
+            [key.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(
+        !content
+            .windows(mail.text.len())
+            .any(|w| w == mail.text.as_bytes())
+    );
+    assert_ne!(attachment, mail.files[0].bytes);
+    drop(db);
+    let reopened = temp.db();
+    let loaded = reopened.draft(key).unwrap();
+    assert_eq!(loaded.text, mail.text);
+    assert_eq!(loaded.files[0].bytes, mail.files[0].bytes);
 }

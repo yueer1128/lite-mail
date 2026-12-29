@@ -15,7 +15,7 @@ cargo test --locked
 .\target\release\lite-mail-desktop.exe
 ```
 
-复制部署时将 exe 与同目录 WebView2Loader.dll 放在一起。避免同时打开多个实例。应用使用 %LOCALAPPDATA%\Lite-Mail\mail.sqlite3，启动会运行数据库迁移及未完成提交的恢复逻辑。凭据保存在 Windows 凭据管理器，邮件缓存未加密。
+复制部署时将 exe 与同目录 WebView2Loader.dll 放在一起。同一数据库只允许一个新版实例。测试时请使用 [独立启动入口和统一验收说明](../ACCEPTANCE.md)。应用使用 %LOCALAPPDATA%\Lite-Mail\mail.sqlite3，启动会运行数据库迁移及未完成提交的恢复逻辑。凭据保存在 Windows 凭据管理器，邮件缓存未加密。
 
 ## 使用
 
@@ -95,3 +95,9 @@ python -B desktop/tests/smoke.py --post-read
 ## 窗口布局回归
 
 在上述测试环境运行 `python -B -X utf8 desktop/tests/smoke.py --operations --layout`。通过 WebView2 模拟 1280 × 800 与 1440 × 900 分别在 100%、125%、150% 下的可用视口和设备像素比，检查关键按钮的位置和点击命中。另测分隔线、窄窗返回、长文本、减少动效和最小写信窗口。原生标题栏、任务栏和跨显示器 DPI 切换需要单独实机验证。
+
+## 发件恢复和离线使用
+
+在“草稿与发送记录”核对服务器已发送副本。结果未知时不要直接重发。服务器明确接收但未找到副本时，可手动保存一次。服务商延迟归档仍可能产生重复副本。
+
+断网时已读和星标变更保存在本机，账号侧栏显示待同步数量。每次成功刷新后处理一组，最多 50 封。移动、删除及发信不会排队。账号设置可为正文和排版设定缓存上限，默认不限。超限后优先移除较早下载的内容。此设置不限制数据库文件总大小。

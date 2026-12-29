@@ -15,6 +15,8 @@ struct Coverage {
 }
 
 pub(crate) struct Store {
+    #[cfg(windows)]
+    pub(crate) instance_lock: Option<std::fs::File>,
     coverage: Mutex<Option<Coverage>>,
     db: Mutex<Connection>,
     vault: Box<dyn Vault>,
@@ -142,7 +144,6 @@ impl Store {
         if version < 12 {
             tx.execute_batch("CREATE TABLE IF NOT EXISTS sent_attempt(operation TEXT PRIMARY KEY REFERENCES outbox(operation) ON DELETE CASCADE); PRAGMA user_version=12;")?;
         }
-        // Only new submissions carry this marker. Legacy rows remain uncertain.
         if version < 13 {
             tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS pending_flags(
@@ -157,6 +158,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS body_usage(seq INTEGER PRIMARY KEY AUTOINCREMENT,message INTEGER NOT NULL UNIQUE REFERENCES bodies(message) ON DELETE CASCADE,bytes INTEGER NOT NULL);
             INSERT OR IGNORE INTO body_usage(message,bytes) SELECT b.message,length(CAST(b.plain AS BLOB))+coalesce(length(CAST(f.runs AS BLOB)),0) FROM bodies b LEFT JOIN body_format f ON b.message=f.message ORDER BY b.message; PRAGMA user_version=14;")?;
         }
+        // Only new submissions carry this marker. Legacy rows remain uncertain.
         tx.execute(
             "UPDATE outbox SET state='failed',stage='\"recovery\"',error='CANCELLED'
             WHERE state='sending' AND stage='\"before_data\"'",
@@ -168,6 +170,8 @@ impl Store {
         )?;
         tx.commit()?;
         let store = Self {
+            #[cfg(windows)]
+            instance_lock: None,
             coverage: Mutex::new(None),
             db: Mutex::new(db),
             vault,

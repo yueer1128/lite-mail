@@ -271,7 +271,18 @@ impl Backend {
                 .join("Lite-Mail");
         let store = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&path).map_err(|_| Error::Storage)?;
-            Store::open(&path.join("mail.sqlite3"), Box::new(accounts::Windows))
+            // Keep the lock alive as long as any database worker can still run.
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(path.join("instance.lock"))
+                .map_err(|_| Error::Storage)?;
+            lock.try_lock().map_err(|_| Error::Blocked)?;
+            let mut store = Store::open(&path.join("mail.sqlite3"), Box::new(accounts::Windows))?;
+            store.instance_lock = Some(lock);
+            Ok::<_, Error>(store)
         })
         .await
         .map_err(|_| Error::Storage)??;

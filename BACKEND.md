@@ -632,6 +632,10 @@ IMAP 使用 993，Gmail 发信使用 465。Outlook 发信和连接测试共用 5
 
 连续翻页仅保留最近范围的总邮件数和缓存数，同连接写入及外部提交使统计失效。未超出预算时跳过缓存淘汰排序。新增 large_mailbox_soak，使用临时数据库、四个合成账号、十万封信封和一千封缓存正文，逐轮重开并测量分页和全文检索。LITE_MAIL_SOAK_CYCLES 默认 5 轮。桌面 --idle 支持 LITE_MAIL_IDLE_SECONDS，默认 300 秒。按统一验收安排未运行压力或长稳测试，无性能达标结论。
 
+### 阶段 30 · 发行前准备
+
+Windows 打开数据库前获取实例锁。提供独立测试启动入口、自动验收脚本和 [统一验收清单](ACCEPTANCE.md)。本轮按要求仅做构建和语法检查，功能、实际性能、真实收发及正式发行验收由用户集中执行。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

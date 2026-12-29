@@ -207,8 +207,14 @@ def run(folder,empty=False,recovery=False):
             for domain in ['qq.com','163.com','126.com','yeah.net']:
                 js("fields.address.value='fixture@%s';fields.address.dispatchEvent(new Event('input'))" % domain)
                 assert js("$('hosts').textContent")==f'收信 imap.{domain} · 993　发信 smtp.{domain} · 465'
-            js("fields.address.value='fixture@163.com.test';fields.code.value='dummy';$('save').click()")
-            assert js("$('problem').textContent.startsWith('暂不支持') && !fields.code.value")
+            js("fields.address.value='fixture@163.com.test';fields.address.dispatchEvent(new Event('input'))")
+            assert js("!$('manualServers').hidden && fields.imapPort.value==='993' && fields.smtpPort.value==='465'")
+            js("fields.smtpSecurity.value='starttls';fields.smtpSecurity.dispatchEvent(new Event('change'))")
+            assert js("fields.smtpPort.value==='587' && !form.checkValidity()")
+            js("fields.address.value='fixture@gmail.com';fields.address.dispatchEvent(new Event('input'))")
+            assert js("$('manualServers').hidden && fields.code.disabled && !$('add').disabled")
+            js("fields.mode.value='system';fields.mode.dispatchEvent(new Event('change'))")
+            assert js("!$('addSystem').hidden && $('proxyLine').hidden")
             assert js("invoke('add_provider',{address:'fixture@163.com.test',mode:'direct',code:'dummy',proxy:''}).then(()=>false,e=>e.code==='INVALID_CONFIG')")
             js("document.querySelector('#cancel').click()")
             print('empty onboarding passed')
