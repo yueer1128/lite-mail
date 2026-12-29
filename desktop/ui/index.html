@@ -39,7 +39,7 @@
 </section>
 <main>
 <header><button id="back">‹ 返回列表</button><div id="tools" hidden>
-<button id="reply">回复</button><button id="replyAll">全部回复</button><button id="forward">转发</button>
+<button id="reply">回复</button><button id="replyAll">全部回复</button><button id="forward">转发</button><button id="thread">会话</button>
 <button id="seen">标为已读</button><button id="starred">加星</button><button id="move">移动到…</button><button id="archive">归档</button><button id="trash">移至废纸篓</button></div></header>
 <div id="empty"><svg viewBox="0 0 88 72" width="88" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="13" width="70" height="48" rx="6"/><path d="M11 17L44 42L77 17M11 58L34 34M77 58L54 34"/></g></svg>
 <h2 id="hint">正在读取本地缓存</h2><p id="guide"></p><button id="start" class="primary" hidden>添加邮箱</button></div>
@@ -109,6 +109,7 @@
 <dialog id="batchProgress"><h2>正在更新邮件</h2><p role="status" id="batchStatus"></p><div class="actions"><button id="stopBatch">完成当前账号后停止</button></div></dialog>
 <dialog id="library"><h2>草稿与发送记录</h2><p id="libraryScope"></p><div id="entries"></div><div class="actions"><button id="dismissLibrary">关闭</button></div></dialog>
 <dialog id="identity"><h2>选择发件邮箱</h2><div id="senders"></div><div class="actions"><button id="dismissIdentity">取消</button></div></dialog>
+<dialog id="threadBox"><h2>本地会话</h2><p id="threadInfo"></p><div id="threadItems"></div><div class="actions"><button id="threadClose">关闭</button></div></dialog>
 <dialog id="folderDialog" aria-labelledby="folderTitle"><form method="dialog">
 <h2 id="folderTitle">管理文件夹</h2><p id="folderScope"></p>
 <label>操作<select id="folderAction"><option value="create">新建文件夹</option><option value="rename">重命名当前文件夹</option><option value="delete_empty">删除当前空文件夹</option></select></label>

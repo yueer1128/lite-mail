@@ -86,6 +86,11 @@ impl State {
     }
 }
 impl Backend {
+    pub async fn conversation(&self, account: i64, message: i64) -> Result<Vec<ConversationItem>> {
+        self.0
+            .local(move |db| db.conversation(account, message))
+            .await
+    }
     pub async fn signature(
         &self,
         account: i64,

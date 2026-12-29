@@ -116,6 +116,14 @@ pub struct Message {
     pub size: u32,
     pub cached: bool,
 }
+#[derive(serde::Serialize)]
+pub struct ConversationItem {
+    pub id: String,
+    pub timestamp: i64,
+    pub subject: String,
+    pub sender: String,
+    pub folder: String,
+}
 struct Login {
     id: i64,
     version: i64,

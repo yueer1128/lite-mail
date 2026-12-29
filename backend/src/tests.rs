@@ -1902,6 +1902,46 @@ fn upgrade_v1_is_atomic() {
 }
 
 #[test]
+fn conversation_follows_references_without_crossing_accounts() {
+    let f = Temp::new();
+    let db = f.db();
+    let a = save(&db, config(1));
+    let b = save(&db, config(2));
+    db.commit(&db.login(a).unwrap(), page(7, 4), token())
+        .unwrap();
+    db.commit(&db.login(b).unwrap(), page(7, 1), token())
+        .unwrap();
+    for (id, parent) in [(1, 3), (2, 1), (3, 2), (4, 9), (5, 1)] {
+        let raw = format!(
+            "Message-ID: <{id}@example.test>\r\nIn-Reply-To: <{parent}@example.test>\r\n\r\ntext"
+        );
+        let msg = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
+        db.commit(
+            &db.login(if id == 5 { b } else { a }).unwrap(),
+            Change::Content(
+                id,
+                Some("text".into()),
+                vec![],
+                ThreadHeaders::from_mail(&msg),
+                vec![],
+            ),
+            token(),
+        )
+        .unwrap();
+    }
+    let items = db.conversation(a, 2).unwrap();
+    assert_eq!(
+        items.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["1", "2", "3"]
+    );
+    assert!(db.conversation(b, 2).is_err());
+    db.clear_cached_bodies(a, 1).unwrap();
+    assert!(db.conversation(a, 2).is_err());
+}
+
+#[test]
 fn signatures_follow_account_and_version() {
     let f = Temp::new();
     let db = f.db();

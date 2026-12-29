@@ -47,6 +47,20 @@ impl ThreadHeaders {
             .map(ToString::to_string)
             .collect();
         references.reverse();
+        if let Some(id) = msg
+            .in_reply_to()
+            .as_text_list()
+            .and_then(|v| v.last())
+            .map(|v| v.as_ref())
+            .or_else(|| msg.in_reply_to().as_text())
+            .filter(|v| valid(v))
+            && !references.iter().any(|v| v == id)
+        {
+            if references.len() == 20 {
+                references.remove(0);
+            }
+            references.push(id.to_owned());
+        }
         let visible = |header: Option<&mail_parser::Address<'_>>| {
             header
                 .into_iter()

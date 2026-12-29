@@ -14,6 +14,7 @@
     "allow-older",
     "allow-messages",
     "allow-body",
+    "allow-conversation",
     "allow-refresh",
     "allow-add-provider",
     "allow-configure",

@@ -221,7 +221,32 @@ function queueSeen(m,el,seq,version){
     }catch(e){$("notice").textContent=why(e)}
   },1000);
 }
+$("threadClose").onclick=()=>$("threadBox").close();
+$("threadBox").onclose=()=>$("threadItems").replaceChildren();
+async function showThread(m,el){
+  try{
+    const items=await invoke("conversation",{account:m.account_id,message:m.id});
+    if(current!==el||!el.isConnected)return;
+    $("threadInfo").textContent=address(m.account_id)+" · 已缓存 "+items.length+" 封 · 按时间排列";
+    $("threadItems").replaceChildren(...items.map(item=>{
+      const card=document.createElement("details"),title=document.createElement("summary"),text=document.createElement("pre");
+      title.textContent=(item.id===m.id?"当前 · ":"")+fmt(item.timestamp)+" · "+folderLabel(item.folder)+" · "+item.sender+" · "+item.subject;
+      card.append(title,text);
+      card.ontoggle=async()=>{
+        if(!card.open){text.textContent="";return}
+        try{
+          const data=await invoke("body",{message:item.id,download:false});
+          if(card.open)text.textContent=data.text||"没有可显示的文字。";
+        }catch(e){text.textContent=why(e)}
+      };
+      card.open=item.id===m.id;
+      return card;
+    }));
+    $("threadBox").showModal();
+  }catch(e){if(current===el)$("actionError").textContent=why(e)}
+}
 function showActions(m,el,reset=true){
+  $("thread").onclick=()=>showThread(m,el);
   if(reset){
     $("files").replaceChildren();
     $("reply").disabled=$("replyAll").disabled=$("forward").disabled=true;

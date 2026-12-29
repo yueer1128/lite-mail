@@ -211,6 +211,17 @@ async fn messages(
     })
 }
 #[tauri::command]
+async fn conversation(
+    app: State<'_, Desktop>,
+    account: String,
+    message: String,
+) -> Reply<Vec<lite_mail::ConversationItem>> {
+    Ok(app
+        .backend
+        .conversation(id(&account)?, id(&message)?)
+        .await?)
+}
+#[tauri::command]
 async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply<actions::Reading> {
     let mid = id(&message)?;
     let text = if download {
@@ -324,6 +335,7 @@ fn main() {
             actions::change_message,
             actions::batch_flags,
             actions::batch_move,
+            conversation,
             actions::download_file,
             editor::drafts,
             editor::compose,

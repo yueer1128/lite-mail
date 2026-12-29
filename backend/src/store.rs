@@ -631,6 +631,45 @@ impl Store {
         tx.commit()?;
         Ok(count)
     }
+    pub fn conversation(&self, account: i64, message: i64) -> Result<Vec<ConversationItem>> {
+        let db = self.lock()?;
+        // Build a bipartite graph. UNION deduplicates cycles and shared ancestors.
+        let mut q=db.prepare_cached("WITH RECURSIVE
+            data AS MATERIALIZED (
+                SELECT m.id,t.headers FROM messages m JOIN threading t ON t.message=m.id
+                JOIN bodies b ON b.message=m.id WHERE m.account=?1
+            ),
+            links(mid,ref) AS MATERIALIZED (
+                SELECT id,json_extract(headers,'$.parent') FROM data
+                UNION ALL SELECT d.id,j.value FROM data d,json_each(d.headers,'$.references') j
+            ),
+            chain(mid) AS (
+                SELECT id FROM data WHERE id=?2
+                UNION SELECT b.mid FROM chain c JOIN links a ON a.mid=c.mid JOIN links b ON b.ref=a.ref
+                WHERE a.ref IS NOT NULL AND a.ref<>''
+                LIMIT 501
+            )
+            SELECT m.id,m.stamp,m.subject,m.sender,m.folder FROM chain c JOIN messages m ON m.id=c.mid
+            WHERE m.account=?1 ORDER BY m.stamp,m.id")?;
+        let rows = q
+            .query_map(params![account, message], |r| {
+                Ok(ConversationItem {
+                    id: r.get::<_, i64>(0)?.to_string(),
+                    timestamp: r.get(1)?,
+                    subject: r.get(2)?,
+                    sender: r.get(3)?,
+                    folder: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len() > 500 {
+            return Err(Error::Limit);
+        }
+        if rows.is_empty() {
+            return Err(Error::NotCached);
+        }
+        Ok(rows)
+    }
     pub fn formatting(&self, id: i64) -> Result<Vec<Run>> {
         let json:Option<String>=self.lock()?.prepare_cached("SELECT runs FROM body_format WHERE message=? AND length(CAST(runs AS BLOB))<=4194304")?.query_row([id],|r|r.get(0)).optional()?;
         Ok(json

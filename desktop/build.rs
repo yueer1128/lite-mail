@@ -9,6 +9,7 @@ fn main() {
         "older",
         "messages",
         "body",
+        "conversation",
         "refresh",
         "add_provider",
         "configure",

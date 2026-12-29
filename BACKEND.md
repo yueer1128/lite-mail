@@ -580,6 +580,10 @@ SQLite 版本 6 使用 FTS5 trigram 索引已缓存正文。首次升级扫描�
 
 写信窗口通过“签名”保存或清除不超过 8 KiB 的纯文本签名。选择“保存并插入”时在光标处添加签名，保留原正文。切换账号时加载对应签名，既有正文保持不变。数据库版本 8。通过 45 项库测试、9 项回环测试、3 项桌面测试和构建，包含重启、过期版本、清除和大小限制。
 
+### 阶段 20.1 · 本地会话聚合
+
+阅读工具栏选择“会话”可在当前账号内按时间查看不同文件夹中已缓存的关联邮件，展开时仅读取本地纯文本。以 Message-ID、References 和新解析的 In-Reply-To 连通关系聚合，最多 500 封，不按主题猜测。缺少引用头或未缓存正文的邮件可能不完整。46 项库测试、9 项回环测试、3 项桌面测试和构建通过，覆盖引用循环、清缓存与跨账号隔离。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)
