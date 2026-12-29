@@ -5,6 +5,7 @@ fn main() {
         "known_files",
         "cached_snippets",
         "folders",
+        "edit_folder",
         "older",
         "messages",
         "body",

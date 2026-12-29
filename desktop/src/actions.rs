@@ -82,6 +82,27 @@ pub async fn probe(
 }
 
 #[tauri::command]
+pub async fn edit_folder(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    action: String,
+    source: String,
+    name: String,
+) -> Reply<Option<String>> {
+    use lite_mail::FolderEdit;
+    let edit = match action.as_str() {
+        "create" => FolderEdit::Create(name),
+        "rename" => FolderEdit::Rename(source, name),
+        "delete_empty" => FolderEdit::DeleteEmpty(source),
+        _ => return Err(Error::Invalid.into()),
+    };
+    Ok(app
+        .backend
+        .edit_folder(id(&account)?, id(&version)?, edit)
+        .await?)
+}
+#[tauri::command]
 pub async fn batch_move(
     app: State<'_, Desktop>,
     account: String,

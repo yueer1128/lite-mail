@@ -311,6 +311,7 @@ fn main() {
             known_files,
             cached_snippets,
             folders,
+            actions::edit_folder,
             older,
             messages,
             body,

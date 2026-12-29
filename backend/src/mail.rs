@@ -150,6 +150,69 @@ impl Core {
                 .await?;
         }
         match request {
+            Request::Folder(edit) => {
+                use async_imap::types::NameAttribute as Attr;
+                let mut found = false;
+                let mut count = 0;
+                {
+                    let mut list = session.list(None, Some("*")).await?;
+                    while let Some(entry) = list.try_next().await? {
+                        count += 1;
+                        if count > 1024 {
+                            return Err(Error::Limit);
+                        }
+                        let name = entry.name();
+                        if let Some(dest) = edit.destination()
+                            && (dest == name || entry.delimiter().is_some_and(|d| dest.contains(d)))
+                        {
+                            return Err(Error::Invalid);
+                        }
+                        if let Some(src) = edit.source() {
+                            if let Some(delim) = entry.delimiter()
+                                && (src.contains(delim)
+                                    || name
+                                        .strip_prefix(src)
+                                        .is_some_and(|rest| rest.starts_with(delim)))
+                            {
+                                return Err(Error::Unsupported);
+                            }
+                            if src == name {
+                                if found
+                                    || entry.attributes().iter().any(|a| match a {
+                                        Attr::Marked | Attr::Unmarked | Attr::NoInferiors => false,
+                                        Attr::Extension(ext) => !ext
+                                            .trim_start_matches('\\')
+                                            .eq_ignore_ascii_case("HasNoChildren"),
+                                        _ => true,
+                                    })
+                                {
+                                    return Err(Error::Unsupported);
+                                }
+                                found = true;
+                            }
+                        }
+                    }
+                }
+                if count == 0 || (edit.source().is_some() && !found) {
+                    return Err(Error::Stale);
+                }
+                match edit {
+                    FolderEdit::Create(n) => session.create(n).await?,
+                    FolderEdit::Rename(s, n) => session.rename(s, n).await?,
+                    FolderEdit::DeleteEmpty(s) => {
+                        let mb = session.examine(s).await?;
+                        if mb.uid_validity.unwrap_or(0) == 0
+                            || mb.exists != 0
+                            || !session.uid_search("ALL").await?.is_empty()
+                        {
+                            return Err(Error::Unsupported);
+                        }
+                        session.examine("INBOX").await?;
+                        session.delete(s).await?;
+                    }
+                }
+                Ok(Change::Folder(edit.clone()))
+            }
             Request::Page(folder, anchor) => {
                 let mut folders = vec![];
                 {

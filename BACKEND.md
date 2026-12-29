@@ -560,6 +560,10 @@ SQLite 版本 4 按账号、文件夹和 UIDVALIDITY 保存同步范围，与信
 
 多选最多 50 封。按账号分别选择目标并汇总确认，可在账号之间停止。后端核对账号版本、源目录、UIDVALIDITY、目标及全部 UID 后，每个账号发一条 UID MOVE。移动后仅清理已确认离开源目录的记录，其他邮件保留选择供刷新核对。删除使用废纸篓，不执行永久删除。通过 41 项库测试、9 项回环测试、3 项桌面测试和桌面构建。新增模拟测试覆盖部分成功、缺少 UID 和拒绝移动。
 
+### 阶段 17 · 文件夹管理
+
+单账号文件夹旁的“管理”支持新建、重命名和删除空的顶层普通目录。中文名称以 IMAP modified UTF-7 传输。拒绝 INBOX、特殊用途标记、含子目录、名称冲突或过期账号版本。重命名在本地事务中保留缓存和同步范围。删除需二次确认，执行前通过 EXAMINE 和 UID SEARCH ALL 检查为空。IMAP 不支持原子条件删除，检查后新到的邮件仍有被删除风险。网络写入不自动重试。通过 42 项库测试、9 项回环测试、3 项桌面测试和桌面构建，未操作真实邮箱。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

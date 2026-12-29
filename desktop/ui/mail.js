@@ -24,6 +24,7 @@ function folderLabel(name){
 async function loadFolders(){
   const seq=++folderSeq;
   $("folders").hidden=!account;
+  $("folderBar").hidden=!account;
   if(!account)return;
   try{
     const data=await invoke("folders",{account});

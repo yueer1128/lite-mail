@@ -10,6 +10,7 @@
     "allow-known-files",
     "allow-cached-snippets",
     "allow-folders",
+    "allow-edit-folder",
     "allow-older",
     "allow-messages",
     "allow-body",

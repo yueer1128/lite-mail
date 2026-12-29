@@ -568,6 +568,35 @@ impl Store {
             return Err(Error::Stale);
         }
         match change {
+            Change::Folder(edit) => match edit {
+                FolderEdit::Create(n) => {
+                    tx.execute(
+                        "INSERT INTO folders(account,name) VALUES(?,?)",
+                        params![id, n],
+                    )?;
+                }
+                FolderEdit::Rename(s, n) => {
+                    if tx.execute("INSERT INTO folders(account,name,validity,refreshed) SELECT account,?,validity,refreshed FROM folders WHERE account=? AND name=?",params![n,id,s])?!=1{return Err(Error::Stale);}
+                    tx.execute(
+                        "UPDATE messages SET folder=? WHERE account=? AND folder=?",
+                        params![n, id, s],
+                    )?;
+                    tx.execute(
+                        "UPDATE sync_ranges SET folder=? WHERE account=? AND folder=?",
+                        params![n, id, s],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM folders WHERE account=? AND name=?",
+                        params![id, s],
+                    )?;
+                }
+                FolderEdit::DeleteEmpty(s) => {
+                    tx.execute(
+                        "DELETE FROM folders WHERE account=? AND name=?",
+                        params![id, s],
+                    )?;
+                }
+            },
             Change::Download(_) => return Err(Error::Protocol),
             Change::Content(mid, text, parts, headers, runs) => {
                 if tx.execute(

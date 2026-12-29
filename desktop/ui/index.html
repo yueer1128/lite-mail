@@ -20,7 +20,7 @@
 </aside>
 <section>
 <header><button id="expand" aria-label="展开侧栏" title="展开侧栏">☰</button><h1 id="scope">所有收件箱</h1><button id="refresh" disabled>↻ 刷新</button></header>
-<select id="folders" aria-label="邮箱文件夹" hidden></select>
+<div id="folderBar" hidden><select id="folders" aria-label="邮箱文件夹" hidden></select><button id="manageFolders" title="管理文件夹" aria-label="管理文件夹">管理</button></div>
 <input type="search" id="search" placeholder="搜索本地邮件" aria-label="搜索本地邮件" maxlength="256">
 <div id="filters" role="group" aria-label="筛选本地邮件" hidden>
 <button data-filter="all" aria-pressed="true">全部</button>
@@ -109,6 +109,13 @@
 <dialog id="batchProgress"><h2>正在更新邮件</h2><p role="status" id="batchStatus"></p><div class="actions"><button id="stopBatch">完成当前账号后停止</button></div></dialog>
 <dialog id="library"><h2>草稿与发送记录</h2><p id="libraryScope"></p><div id="entries"></div><div class="actions"><button id="dismissLibrary">关闭</button></div></dialog>
 <dialog id="identity"><h2>选择发件邮箱</h2><div id="senders"></div><div class="actions"><button id="dismissIdentity">取消</button></div></dialog>
+<dialog id="folderDialog" aria-labelledby="folderTitle"><form method="dialog">
+<h2 id="folderTitle">管理文件夹</h2><p id="folderScope"></p>
+<label>操作<select id="folderAction"><option value="create">新建文件夹</option><option value="rename">重命名当前文件夹</option><option value="delete_empty">删除当前空文件夹</option></select></label>
+<label id="folderInput">文件夹名称<input id="folderName" maxlength="255" required autocomplete="off"></label>
+<p id="folderHint"></p>
+<div class="actions"><button value="cancel" formnovalidate>取消</button><button class="primary" value="apply" id="folderApply">新建</button></div>
+</form></dialog>
 <dialog id="moveDialog" aria-labelledby="moveTitle"><form method="dialog">
 <h2 id="moveTitle">移动邮件</h2><p id="moveScope"></p>
 <label>目标文件夹<select id="destination" required></select></label>

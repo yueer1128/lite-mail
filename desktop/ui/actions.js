@@ -117,6 +117,38 @@ $("clearBodies").onclick=async()=>{
 };
 
 const messageControls=["seen","starred","move","archive","trash"];
+$("manageFolders").onclick=async()=>{
+  if(!account||busy||selecting)return;
+  const target=versioned(account),source=folder;
+  const dlg=$("folderDialog"),op=$("folderAction"),name=$("folderName");
+  $("folderScope").textContent=address(account)+" · "+folderLabel(source);
+  op.value="create";
+  op.options[1].disabled=op.options[2].disabled=source==="INBOX";
+  op.onchange=()=>{
+    const deleting=op.value==="delete_empty";
+    $("folderInput").hidden=name.disabled=deleting;
+    name.value=op.value==="rename"?folderLabel(source):"";
+    $("folderApply").textContent=deleting?"继续删除":op.value==="rename"?"重命名":"新建";
+    $("folderHint").textContent=deleting?"仅允许删除空的普通文件夹。":"仅支持顶层文件夹。可使用中文和空格。";
+  };
+  op.onchange();
+  dlg.returnValue="";
+  dlg.showModal();
+  await new Promise(resolve=>{dlg.onclose=resolve});
+  if(dlg.returnValue!=="apply")return;
+  const action=op.value;
+  if(action==="delete_empty"&&!await ask("永久删除文件夹「"+folderLabel(source)+"」？",
+      address(target.account)+"\n此操作不可撤销。检查后新到的邮件也可能被服务器删除。"))return;
+  if(account!==target.account||folder!==source)return;
+  $("manageFolders").disabled=true;
+  try{
+    const dest=await invoke("edit_folder",{...target,source,action,name:name.value});
+    if(account===target.account&&folder===source)choose(account,dest||"INBOX");
+  }catch(e){
+    if(account===target.account)$("notice").textContent=e.code==="UNSUPPORTED"?
+      "无法修改特殊目录、子目录或含子目录的文件夹。删除前请先移走所有邮件。":why(e)+" 请刷新核对文件夹。";
+  }finally{$("manageFolders").disabled=false}
+};
 const pendingSeen=new Set();
 let manualThrough=0;
 function changeMessage(target,message,action,value,destination=null){

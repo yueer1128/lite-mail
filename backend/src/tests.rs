@@ -805,6 +805,72 @@ async fn clear_bodies_is_local_scoped_and_preserves_drafts() {
     assert_eq!(app.get_draft(key).await.unwrap().text, "keep me");
 }
 #[tokio::test]
+async fn folder_management_scoped_unicode_and_empty_only() {
+    use FolderEdit::*;
+    let f = Temp::new();
+    let s = Server::new().await;
+    let app = s.seeded(&f).await;
+    let edit = |e| app.edit_folder(1, 1, e);
+    let list = "LIST \"\" *";
+    let inbox = "* LIST () \"/\" \"INBOX\"\r\n";
+    for bad in ["inbox", "a/b", "x\r\ny", " "] {
+        assert_eq!(edit(Create(bad.into())).await, Err(Error::Invalid));
+    }
+    assert_eq!(edit(DeleteEmpty("INBOX".into())).await, Err(Error::Invalid));
+    assert_eq!(
+        app.edit_folder(1, 2, Create("test".into())).await,
+        Err(Error::AccountChanged)
+    );
+    let raw = "&Ti1lhw- &- Mail";
+    let created = s
+        .exchange(
+            &[(list, inbox), ("CREATE \"&Ti1lhw- &- Mail\"", "")],
+            edit(Create("中文 & Mail".into())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.as_deref(), Some(raw));
+    let old = (
+        list,
+        "* LIST (\\HasNoChildren) \"/\" \"&Ti1lhw- &- Mail\"\r\n",
+    );
+    let rename = || edit(Rename(raw.into(), "New".into()));
+    let cmd = "RENAME \"&Ti1lhw- &- Mail\" \"New\"";
+    assert!(s.exchange(&[old, (cmd, "NO")], rename()).await.is_err());
+    assert!(app.list_folders(1).await.unwrap().contains(&raw.to_owned()));
+    s.exchange(&[old, (cmd, "")], rename()).await.unwrap();
+    let delete = || edit(DeleteEmpty("New".into()));
+    for protected in [
+        "* LIST (\\Sent) \"/\" \"New\"\r\n",
+        "* LIST () \"/\" \"New\"\r\n* LIST () \"/\" \"New/sub\"\r\n",
+    ] {
+        assert_eq!(
+            s.exchange(&[(list, protected)], delete()).await,
+            Err(Error::Unsupported)
+        );
+    }
+    let new = (list, "* LIST () \"/\" \"New\"\r\n");
+    let examine = "EXAMINE \"New\"";
+    assert_eq!(
+        s.exchange(&[new, (examine, SELECT)], delete()).await,
+        Err(Error::Unsupported)
+    );
+    s.exchange(
+        &[
+            new,
+            (examine, "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n"),
+            ("UID SEARCH ALL", "* SEARCH\r\n"),
+            ("EXAMINE \"INBOX\"", SELECT),
+            ("DELETE \"New\"", ""),
+        ],
+        delete(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(app.list_folders(1).await.unwrap(), vec!["INBOX"]);
+}
+
+#[tokio::test]
 async fn batch_moves_confirm_only_missing_uids() {
     let f = Temp::new();
     let s = Server::new().await;

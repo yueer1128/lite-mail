@@ -1,5 +1,7 @@
 //! Local-first mailbox. The standalone QQ check does not create an account.
 mod accounts;
+mod folders;
+pub use folders::FolderEdit;
 mod operations;
 mod outbox;
 mod smtp;
@@ -136,6 +138,7 @@ struct Row {
     size: u32,
 }
 enum Change {
+    Folder(FolderEdit),
     Page {
         folders: Vec<String>,
         folder: String,
@@ -481,6 +484,7 @@ impl Backend {
     }
 }
 enum Request {
+    Folder(FolderEdit),
     Page(String, Option<Location>),
     Body(i64, Location, Option<PartRequest>),
     Edit(i64, Location, Edit),
@@ -503,7 +507,7 @@ impl Core {
         let check = token.clone();
         let work = async {
             let slots = match req {
-                Request::Page(..) | Request::Edit(..) => &self.sync,
+                Request::Page(..) | Request::Edit(..) | Request::Folder(_) => &self.sync,
                 Request::Body(..) => &self.body,
             };
             // Hold the slot through commit. Another reader may have filled
@@ -528,7 +532,9 @@ impl Core {
                 return Ok(None);
             };
             let mut result = self.fetch(&login, &req).await;
-            if !matches!(req, Request::Edit(..)) && result.as_ref().is_err_and(|e| e.retryable()) {
+            if !matches!(req, Request::Edit(..) | Request::Folder(_))
+                && result.as_ref().is_err_and(|e| e.retryable())
+            {
                 let jitter = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
