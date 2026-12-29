@@ -39,7 +39,7 @@ def seed(folder):
             sender=['林一','顾欣','周明远','许晨','张帆'][i%5]
             db.execute("INSERT INTO messages VALUES(?,?,'INBOX',1,?,?,?,?,?,?,?)",
                        (i,1+i%3,i,1770000000+i//3,title,sender,i%2,i%7==0,4096))
-            if i>4800:
+            if i>=4800 and i!=4951:
                 db.execute("INSERT INTO bodies VALUES(?,?)",(i,attack if i==5000 else f'正文 {i}\n'+'a'*4080))
 
 def run(folder,empty=False,recovery=False):
@@ -164,6 +164,25 @@ def run(folder,empty=False,recovery=False):
         wait("document.querySelectorAll('.row').length===50")
         # A local read of an uncached message does not trigger a connection.
         assert js("window.__TAURI__.core.invoke('body',{message:'1',download:false}).then(()=>false,e=>e.code==='NOT_CACHED')")
+        # Real cache miss, simulated offline first download and successful retry.
+        js("""window.originalBody=fetchBody;window.downloads=[];
+          fetchBody=async id=>{
+            downloads.push(id);
+            if(downloads.length===1)throw {code:'OFFLINE',retryable:true,message:'offline'};
+            return {text:'retried',files:[]};
+          };
+          document.querySelector('[data-mid="4951"]').click()""")
+        wait("document.querySelector('#text').textContent==='正在下载正文…'")
+        js("document.querySelector('[data-mid=\"4999\"]').click()")
+        time.sleep(.25)
+        assert js("downloads.length===0 && document.querySelector('#text').textContent.startsWith('正文 4999')")
+        js("document.querySelector('[data-mid=\"4951\"]').click()")
+        wait("document.querySelector('#text').textContent==='offline' && !document.querySelector('#download').hidden")
+        js("document.querySelector('#download').click()")
+        wait("document.querySelector('#text').textContent==='retried'")
+        assert js("downloads.join(',')==='4951,4951'")
+        js("fetchBody=window.originalBody;0")
+        print('cache miss, rapid switch, automatic download and retry passed',flush=True)
         with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
             assert db.execute('select seen from messages where id=5000').fetchone()==(0,)
         print('permissions, paging, scope, search, theme, late response, read-only body passed',flush=True)

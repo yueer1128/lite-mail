@@ -68,7 +68,7 @@ function row(m){
     node("span","sender crop",sender),node("span","date",fmt(m.timestamp_s)),
     node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
     node("span","info crop",(m.seen?"已读":"未读")+" · "+address(m.account_id)));
-  el.onclick=()=>openBody(m,el,false);
+  el.onclick=()=>openBody(m,el);
   return el;
 }
 async function list(append=false){
@@ -100,7 +100,16 @@ async function list(append=false){
     }
   }catch(e){if(seq===generation)$("notice").textContent=why(e)}
 }
-async function openBody(m,el,download){
+const pendingBodies=new Map();
+function fetchBody(message){
+  if(!pendingBodies.has(message)){
+    const request=invoke("body",{message,download:true})
+      .finally(()=>pendingBodies.delete(message));
+    pendingBodies.set(message,request);
+  }
+  return pendingBodies.get(message);
+}
+async function openBody(m,el,download=false){
   const seq=++reading;
   showActions(m,el);
   current?.removeAttribute("aria-current");
@@ -116,13 +125,26 @@ async function openBody(m,el,download){
   $("text").textContent=download?"正在下载正文…":"正在读取本地缓存…";
   $("download").hidden=true;
   try{
-    const data=await invoke("body",{message:m.id,download});
+    let data;
+    if(!download){
+      try{
+        data=await invoke("body",{message:m.id,download:false});
+      }catch(e){
+        if(e.code!=="NOT_CACHED")throw e;
+        if(seq!==reading)return;
+        $("text").textContent="正在下载正文…";
+        // Skip messages passed over while navigating the list.
+        await new Promise(resolve=>setTimeout(resolve,180));
+        if(seq!==reading)return;
+      }
+    }
+    if(!data)data=await fetchBody(m.id);
     if(seq===reading){$("text").textContent=data.text;showFiles(m,data.files);}
   }catch(e){
     if(seq!==reading)return;
     $("text").textContent=e.code==="UNSUPPORTED"?"没有可安全显示的纯文本正文。":why(e);
     $("download").hidden=e.code!=="NOT_CACHED"&&!e.retryable;
-    $("download").onclick=()=>openBody(m,el,true);
+    $("download").onclick=()=>openBody(m,current,true);
   }
 }
 async function sync(ids){
@@ -145,7 +167,7 @@ async function sync(ids){
 }
 $("refresh").onclick=()=>sync(account?[account]:accounts.map(a=>a.account_id));
 $("more").onclick=()=>list(true);
-$("back").onclick=()=>document.body.classList.remove("reading");
+$("back").onclick=()=>{reading++;document.body.classList.remove("reading")};
 $("all").onclick=()=>choose(null);
 $("search").oninput=e=>{
   clearTimeout(timer);
