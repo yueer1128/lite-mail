@@ -3,6 +3,7 @@ fn main() {
         "inboxes",
         "schedule",
         "known_files",
+        "cached_snippets",
         "folders",
         "older",
         "messages",

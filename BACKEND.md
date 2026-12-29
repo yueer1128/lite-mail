@@ -495,6 +495,12 @@ Windows x64 Release 的 --operations --layout 回归通过。WebView2 模拟两�
 
 临时数据库测试覆盖两个账号、多个文件夹、配置过期、下载冲突、重复清理、搜索结果及草稿与附件索引保留。WebView2 回归覆盖取消确认、清理后更新列表和阅读区、写信窗口权限隔离。
 
+### 阶段 10 · 本地邮件列表摘要
+
+主窗口按需调用 cached_snippets，按账号、文件夹和最多 50 个邮件 ID 查询现有正文。统一查询仅限 INBOX。SQLite 截取前 256 个字符，合并连续空白后最多返回 100 个字符，不持久化额外摘要。未缓存或空白正文不返回。界面通过 textContent 展示，关闭开关或重建列表时忽略旧响应。不开启时不请求摘要。
+
+测试覆盖多账号、目录限制、中文与 emoji 截断、正文清理和跨页读取。WebView2 合成邮件包含脚本及外部图片标签，开启摘要时仅观察到本地摘要请求。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)

@@ -8,6 +8,7 @@
     "allow-inboxes",
     "allow-schedule",
     "allow-known-files",
+    "allow-cached-snippets",
     "allow-folders",
     "allow-older",
     "allow-messages",

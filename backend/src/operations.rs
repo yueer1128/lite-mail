@@ -83,6 +83,20 @@ impl State {
     }
 }
 impl Backend {
+    /// Read a page of excerpts without fetching missing bodies or opening the vault.
+    pub async fn cached_snippets(
+        &self,
+        account: Option<i64>,
+        folder: String,
+        ids: Vec<i64>,
+    ) -> Result<Vec<(i64, String)>> {
+        if ids.is_empty() || ids.len() > 50 || (account.is_none() && folder != "INBOX") {
+            return Err(Error::Invalid);
+        }
+        self.0
+            .local(move |db| db.cached_snippets(account, folder, ids))
+            .await
+    }
     /// Only known descriptors are searched. This never requests a body or opens the vault.
     pub async fn known_files(
         &self,

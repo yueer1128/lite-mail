@@ -514,6 +514,54 @@ impl Server {
     }
 }
 #[tokio::test]
+async fn snippets_are_bounded_and_scoped_to_cached_messages() {
+    let f = Temp::new();
+    let s = Server::new().await;
+    let (app, a) = s.backend(&f).await;
+    let db = &app.0.store;
+    let b = save(db, config(2));
+    for account in [a, b] {
+        let login = db.login(account).unwrap();
+        db.commit(&login, page(7, 2), token()).unwrap();
+        let mid = app
+            .list_messages(Some(account), "INBOX", None)
+            .await
+            .unwrap()[0]
+            .id;
+        let text = format!(" 你好\r\n  世界\t{}", "📮".repeat(300));
+        db.commit(
+            &login,
+            Change::Content(mid, Some(text), vec![], ThreadHeaders::default()),
+            token(),
+        )
+        .unwrap();
+    }
+    let ids = vec![1, 2, 3, 4];
+    let snippets =
+        |account, folder: &str, ids| app.cached_snippets(account, folder.to_owned(), ids);
+    assert_eq!(snippets(None, "INBOX", ids.clone()).await.unwrap().len(), 2);
+    let rows = snippets(Some(a), "INBOX", ids.clone()).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, 2);
+    assert_eq!(rows[0].1, format!("你好 世界 {}", "📮".repeat(94)));
+    assert!(
+        snippets(Some(a), "Archive", ids.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        snippets(None, "Archive", ids.clone()).await,
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        snippets(None, "INBOX", vec![1; 51]).await,
+        Err(Error::Invalid)
+    );
+    app.clear_cached_bodies(a, 1).await.unwrap();
+    assert!(snippets(Some(a), "INBOX", ids).await.unwrap().is_empty());
+}
+#[tokio::test]
 async fn clear_bodies_is_local_scoped_and_preserves_drafts() {
     let f = Temp::new();
     let s = Server::new().await;

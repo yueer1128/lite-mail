@@ -114,6 +114,57 @@ function choose(id,name="INBOX"){
   list();
 }
 $("folders").onchange=()=>choose(account,$("folders").value);
+let snippetsEnabled=false,snippetEpoch=0;
+try{snippetsEnabled=localStorage.getItem("showSnippets")==="true"}catch{}
+$("snippets").setAttribute("aria-pressed",String(snippetsEnabled));
+function renderInfo(el,m){
+  const info=el.querySelector(".info");
+  const identity=address(m.account_id);
+  const status=(m.seen?"已读":"未读")+" · "+identity;
+  info.replaceChildren();
+  if(snippetsEnabled&&m.snippet){
+    info.append(node("span","snippet crop",m.snippet));
+    if(!account)info.append(node("span","identity crop",identity));
+  }else info.textContent=status;
+  info.title=status;
+}
+async function loadSnippets(rows){
+  if(!snippetsEnabled)return;
+  const epoch=snippetEpoch;
+  const cached=rows.filter(el=>rowData.get(el).cached);
+  for(let i=0;i<cached.length;i+=50){
+    const page=cached.slice(i,i+50);
+    if(epoch!==snippetEpoch||!page.some(el=>el.isConnected))return;
+    try{
+      const result=await invoke("cached_snippets",{account,folder,messages:page.map(el=>el.dataset.mid)});
+      if(epoch!==snippetEpoch)return;
+      const lines=new Map(result);
+      for(const el of page){
+        if(!el.isConnected)continue;
+        const m=rowData.get(el);
+        m.snippet=lines.get(m.id);
+        renderInfo(el,m);
+      }
+    }catch(e){
+      if(epoch===snippetEpoch)$("notice").textContent="无法读取本地摘要。"+why(e);
+      return;
+    }
+  }
+}
+$("snippets").onclick=()=>{
+  try{localStorage.setItem("showSnippets",String(!snippetsEnabled))}
+  catch{$("notice").textContent="无法保存摘要设置。";return}
+  snippetsEnabled=!snippetsEnabled;
+  snippetEpoch++;
+  $("snippets").setAttribute("aria-pressed",String(snippetsEnabled));
+  const rows=[...$("rows").children];
+  if(snippetsEnabled)loadSnippets(rows);
+  else for(const el of rows){
+    const m=rowData.get(el);
+    delete m.snippet;
+    renderInfo(el,m);
+  }
+};
 function row(m){
   const sender=m.sender||"未知发件人";
   const el=node("button","row"+(m.seen?"":" unread"),"");
@@ -122,7 +173,9 @@ function row(m){
   el.append(node("span","avatar c"+color,Array.from(sender)[0].toUpperCase()),
     node("span","sender crop",sender),node("span","date",fmt(m.timestamp_s)),
     node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
-    node("span","info crop",(m.seen?"已读":"未读")+" · "+address(m.account_id)));
+    node("span","info crop",""));
+  el.querySelector(".sender").title=sender;
+  renderInfo(el,m);
   rowData.set(el,m);
   if(selecting)el.setAttribute("aria-pressed","false");
   el.onclick=()=>selecting?togglePick(el):openBody(m,el);
@@ -133,7 +186,8 @@ async function list(append=false){
   $("older").hidden=$("more").hidden=true;
   if(!append){
     selecting=false;
-    $("batch").hidden=$("selectMode").hidden=true;
+    snippetEpoch++;
+    $("batch").hidden=$("selectMode").hidden=$("snippets").hidden=true;
     $("selectMode").textContent="多选";
     next=null;
     $("rows").replaceChildren();
@@ -150,9 +204,11 @@ async function list(append=false){
     if(seq!==generation)return;
     $("coverage").textContent=(term?"仅搜索本地缓存 · ":"本地 ")+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
     const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
-    for(const item of page.items)if(!seen.has(item.id))$("rows").append(row(item));
+    const added=page.items.filter(item=>!seen.has(item.id)).map(row);
+    $("rows").append(...added);
+    loadSnippets(added);
     next=page.next;
-    $("selectMode").hidden=!$("rows").childElementCount;
+    $("selectMode").hidden=$("snippets").hidden=!$("rows").childElementCount;
     if(selecting)updatePicks();
     $("more").hidden=!next;
     $("older").hidden=!!next||!account||!!term||filter!=="all"||!page.envelopes||historyDone;
@@ -212,6 +268,10 @@ async function openBody(m,el,download=false){
     if(seq===reading){
       $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
       showFiles(m,data.files);
+      if(!m.cached){
+        m.cached=true;
+        loadSnippets([el]);
+      }
     }
   }catch(e){
     if(seq!==reading)return;

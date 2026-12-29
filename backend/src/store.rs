@@ -388,6 +388,34 @@ impl Store {
         )?
         .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn cached_snippets(
+        &self,
+        account: Option<i64>,
+        folder: String,
+        ids: Vec<i64>,
+    ) -> Result<Vec<(i64, String)>> {
+        let db = self.lock()?;
+        let mut q = db.prepare(
+            "SELECT m.id, substr(b.plain,1,256)
+             FROM messages m JOIN bodies b ON b.message=m.id
+             WHERE m.id IN (SELECT value FROM json_each(?1))
+             AND (?2 IS NULL OR m.account=?2) AND m.folder=?3",
+        )?;
+        let keys = serde_json::to_string(&ids).map_err(|_| Error::Invalid)?;
+        let rows = q.query_map(params![keys, account, folder], |r| {
+            let text: String = r.get(1)?;
+            let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            Ok((r.get(0)?, line.chars().take(100).collect::<String>()))
+        })?;
+        let mut snippets = Vec::new();
+        for row in rows {
+            let (id, line) = row?;
+            if !line.is_empty() {
+                snippets.push((id, line));
+            }
+        }
+        Ok(snippets)
+    }
     pub fn known_files(
         &self,
         account: Option<i64>,

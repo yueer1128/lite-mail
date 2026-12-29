@@ -95,6 +95,25 @@ struct Page {
     cached_bodies: u64,
 }
 #[tauri::command]
+async fn cached_snippets(
+    app: State<'_, Desktop>,
+    account: Option<String>,
+    folder: String,
+    messages: Vec<String>,
+) -> Reply<Vec<(String, String)>> {
+    if messages.len() > 50 {
+        return Err(Error::Limit.into());
+    }
+    let ids = messages.iter().map(|m| id(m)).collect::<Reply<Vec<_>>>()?;
+    Ok(app
+        .backend
+        .cached_snippets(account.as_deref().map(id).transpose()?, folder, ids)
+        .await?
+        .into_iter()
+        .map(|(mid, text)| (mid.to_string(), text))
+        .collect())
+}
+#[tauri::command]
 async fn known_files(
     app: State<'_, Desktop>,
     account: Option<String>,
@@ -285,6 +304,7 @@ fn main() {
             inboxes,
             automatic::schedule,
             known_files,
+            cached_snippets,
             folders,
             older,
             messages,

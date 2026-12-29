@@ -214,6 +214,17 @@ def run(folder,empty=False,recovery=False):
         print('preview requests',events,flush=True)
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
         assert events==['http://ipc.localhost/body']
+        assert js("!document.querySelector('.snippet') && $('snippets').getAttribute('aria-pressed')==='false'")
+        events.clear()
+        js("$('snippets').click()")
+        wait("document.querySelectorAll('.snippet').length===49")
+        assert js("""current.querySelector('.snippet').textContent.startsWith('<img') &&
+            !$('rows').querySelector('img,script,iframe,form,style') && !window.pwned &&
+            !document.querySelector('[data-mid="4951"] .snippet') &&
+            current.querySelector('.identity').textContent==='team3@example.test'""")
+        assert events==['http://ipc.localhost/cached_snippets'],events
+        js("$('snippets').click()")
+        assert js("!document.querySelector('.snippet') && current.dataset.mid==='5000'")
         with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db,db:
             db.execute("INSERT INTO inspected VALUES(5001)")
             db.executemany("INSERT INTO attachments VALUES(5001,?,?,'text/plain',1024)",
@@ -238,6 +249,12 @@ def run(folder,empty=False,recovery=False):
         wait("document.querySelectorAll('.row').length===100")
         assert js("new Set([...document.querySelectorAll('.row')].map(e=>e.dataset.mid)).size")==100
         assert js("[...document.querySelectorAll('.row')].every((x,i)=>Number(x.dataset.mid)===5000-i)")
+        events.clear()
+        js("$('snippets').click()")
+        wait("document.querySelectorAll('.snippet').length===99")
+        assert events==['http://ipc.localhost/cached_snippets']*2,events
+        js("$('snippets').click()")
+        print('cached snippets, safe text, paging and no automatic download passed',flush=True)
         events.clear()
         js("""$('selectMode').click();$('pickPage').click();$('rows').lastElementChild.click()""")
         assert js("pickedRows().length===50 && !$('applyBatch').disabled && !current")
@@ -433,6 +450,7 @@ def run(folder,empty=False,recovery=False):
                 (root/'.local/editor.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
             assert js("window.__TAURI__.core.invoke('inboxes').then(()=>false,()=>true)")
             assert js("window.__TAURI__.core.invoke('known_files',{term:''}).then(()=>false,()=>true)")
+            assert js("window.__TAURI__.core.invoke('cached_snippets',{folder:'INBOX',messages:['5000']}).then(()=>false,()=>true)")
             assert js("window.__TAURI__.core.invoke('clear_cached_bodies',{account:'1',version:'1'}).then(()=>false,()=>true)")
             js("""document.querySelector('#to').value='local@example.test';
                 document.querySelector('#subject').value='离线测试';
@@ -531,6 +549,8 @@ def run(folder,empty=False,recovery=False):
             wait("$('rows').childElementCount===50")
             js("$('rows').firstElementChild.click()")
             wait("$('text').textContent.startsWith('<img') && !readingBodies.size")
+            js("$('snippets').click()")
+            wait("current.querySelector('.snippet')!==null")
             events.clear()
             js("""$('settings').click();$('which').value='3';$('which').dispatchEvent(new Event('change'));
                   $('clearBodies').click()""")
@@ -541,12 +561,14 @@ def run(folder,empty=False,recovery=False):
             js("$('clearBodies').click();$('yes').click()")
             wait("$('cacheStatus').textContent.includes('已清理') && !$('clearBodies').disabled")
             assert js("!$('text').textContent && !current && $('rows').childElementCount===50")
+            wait("document.querySelector('[data-mid=\"4999\"] .snippet')!==null")
+            assert js("!document.querySelector('[data-mid=\"5000\"] .snippet')")
             assert events.count('http://ipc.localhost/clear_cached_bodies')==1,events
             assert not any(url.endswith(('/refresh','/body')) for url in events)
             with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
                 assert db.execute('SELECT count(*) FROM bodies JOIN messages ON message=id WHERE account=3').fetchone()==(0,)
                 assert db.execute('SELECT count(*) FROM bodies WHERE message=4999').fetchone()==(1,)
-            js("$('dismiss').click()")
+            js("$('dismiss').click();$('snippets').click()")
             print('local body cleanup, cancellation and account isolation passed',flush=True)
         if '--idle' in sys.argv:
             js('0')
