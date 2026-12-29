@@ -420,6 +420,7 @@ fn main() {
             conversation,
             actions::download_file,
             editor::drafts,
+            editor::sent_copy,
             editor::compose,
             editor::editor_data,
             editor::update_contact,

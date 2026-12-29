@@ -16,6 +16,7 @@ pub struct Editor {
 }
 #[derive(Serialize)]
 pub struct Entry {
+    operation: Option<String>,
     editable: bool,
     account: String,
     id: String,
@@ -60,6 +61,7 @@ pub async fn drafts(app: State<'_, Desktop>, account: Option<String>) -> Reply<V
                 .position(|r| r.draft == k)
                 .map(|i| reports.swap_remove(i));
             list.push(Entry {
+                operation: r.as_ref().map(|v| v.operation.clone()),
                 editable: true,
                 account: k.account.to_string(),
                 id: k.id.to_string(),
@@ -71,6 +73,7 @@ pub async fn drafts(app: State<'_, Desktop>, account: Option<String>) -> Reply<V
         }
         for r in reports {
             list.push(Entry {
+                operation: Some(r.operation.clone()),
                 editable: false,
                 account: r.draft.account.to_string(),
                 id: r.draft.id.to_string(),
@@ -418,4 +421,18 @@ pub async fn switch_sender(
         e.address = candidate.address;
     }
     editor_data(app).await
+}
+
+#[tauri::command]
+pub async fn sent_copy(
+    app: State<'_, Desktop>,
+    account: String,
+    version: String,
+    operation: String,
+    save: bool,
+) -> Reply<bool> {
+    Ok(app
+        .backend
+        .sent_copy(id(&account)?, id(&version)?, operation, save)
+        .await?)
 }

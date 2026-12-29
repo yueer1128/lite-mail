@@ -187,11 +187,16 @@ async fn disconnect_after_data_and_crash_recovery() {
         let all = app.list_submissions(a).await.unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].stage, SendStage::Recovery);
-        assert!(all.iter().all(|r| r.state == SendState::Unknown));
+        assert_eq!(all[0].state, SendState::Failed);
+        assert_eq!(all[1].state, SendState::Unknown);
         for (k, op) in [(key, "lost"), (key, "different"), (other, "crash")] {
             assert_eq!(
                 app.submit_draft(k, op.into()).await.unwrap().state,
-                SendState::Unknown
+                if k == other {
+                    SendState::Failed
+                } else {
+                    SendState::Unknown
+                }
             );
         }
         assert!(

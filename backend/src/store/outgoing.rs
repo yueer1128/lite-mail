@@ -226,10 +226,14 @@ impl Store {
             _ => return Err(Error::Storage),
         };
         let mut recipients: Vec<Recipient> = decode_json(recipients)?;
-        if state == SendState::Unknown {
+        if matches!(state, SendState::Unknown | SendState::Failed) {
             for r in &mut recipients {
                 if r.delivery == Delivery::Pending {
-                    r.delivery = Delivery::Unknown
+                    r.delivery = if state == SendState::Unknown {
+                        Delivery::Unknown
+                    } else {
+                        Delivery::NotSent
+                    }
                 }
             }
         }
@@ -289,14 +293,14 @@ impl Store {
         {
             return Err(Error::DraftConflict);
         }
-        tx.execute("INSERT INTO outbox(operation,account,draft,revision,sender,message_id,wire,recipients,state)
-            VALUES(?,?,?,?,?,?,?,?,'sending')",params![r.operation,key.account,key.id,key.revision,sub.login.config.address,r.message_id,sub.wire,json(&r.recipients)?])?;
+        tx.execute("INSERT INTO outbox(operation,account,draft,revision,sender,message_id,wire,recipients,state,stage)
+            VALUES(?,?,?,?,?,?,?,?,'sending','\"before_data\"')",params![r.operation,key.account,key.id,key.revision,sub.login.config.address,r.message_id,sub.wire,json(&r.recipients)?])?;
         tx.commit()?;
         Ok(Prepared::New(Box::new(sub)))
     }
     pub fn record_recipients(&self, op: String, recipients: Vec<Recipient>) -> Result<()> {
         if self.lock()?.execute(
-            "UPDATE outbox SET recipients=? WHERE operation=? AND state='sending'",
+            "UPDATE outbox SET recipients=?,stage='\"data\"' WHERE operation=? AND state='sending'",
             params![json(&recipients)?, op],
         )? != 1
         {
@@ -318,5 +322,18 @@ impl Store {
         }
         tx.commit()?;
         Ok(report)
+    }
+}
+
+impl Store {
+    pub fn claim_sent_copy(&self, account: i64, op: String) -> Result<Vec<u8>> {
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        let wire:Vec<u8>=tx.query_row("SELECT wire FROM outbox WHERE account=? AND operation=? AND state='accepted' AND length(wire)>0",params![account,op],|r|r.get(0)).optional()?.ok_or(Error::Stale)?;
+        if tx.execute("INSERT OR IGNORE INTO sent_attempt VALUES(?)", [op])? != 1 {
+            return Err(Error::Blocked);
+        }
+        tx.commit()?;
+        Ok(wire)
     }
 }

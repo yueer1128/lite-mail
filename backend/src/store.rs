@@ -59,7 +59,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=11 => {}
+            1..=12 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -126,6 +126,15 @@ impl Store {
                  PRAGMA user_version=11;",
             )?;
         }
+        if version < 12 {
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS sent_attempt(operation TEXT PRIMARY KEY REFERENCES outbox(operation) ON DELETE CASCADE); PRAGMA user_version=12;")?;
+        }
+        // Only new submissions carry this marker. Legacy rows remain uncertain.
+        tx.execute(
+            "UPDATE outbox SET state='failed',stage='\"recovery\"',error='CANCELLED'
+            WHERE state='sending' AND stage='\"before_data\"'",
+            [],
+        )?;
         tx.execute(
             "UPDATE outbox SET state='unknown',stage='\"recovery\"',error='SEND_UNKNOWN' WHERE state='sending'",
             [],

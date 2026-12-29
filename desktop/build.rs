@@ -24,6 +24,7 @@ fn main() {
         "batch_move",
         "download_file",
         "drafts",
+        "sent_copy",
         "compose",
         "editor_data",
         "update_contact",

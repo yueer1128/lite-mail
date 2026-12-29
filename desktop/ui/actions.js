@@ -407,6 +407,26 @@ async function library(){
       el.append(node("small",d.status==="unknown"?"error":"",address(d.account)+" · "+labels[d.status]+(d.detail?"\n"+d.detail:"")));
       if(canEdit)el.onclick=()=>{$("library").close();launch(d.account,"draft",d.id,d.revision)};
       $("entries").append(el);
+      if(d.operation&&["accepted","unknown"].includes(d.status)){
+        const row=node("div","actions",""),note=node("small","",""),check=node("button","","核对已发送副本"),save=node("button","","保存副本");
+        save.hidden=true;
+        async function inspect(write){
+          check.disabled=save.disabled=true;
+          try{
+            if(write&&!await ask("保存到服务器已发送文件夹？","服务器可能延迟归档，手动保存可能产生重复副本。此操作不会再次发信。"))return;
+            save.hidden=true;
+            note.textContent="正在核对…";
+            const found=await invoke("sent_copy",{...versioned(d.account),operation:d.operation,save:write});
+            note.textContent=found?"已找到或保存副本，投递状态以发送记录为准。":"未找到相同邮件编号，不能据此判断投递失败。";
+            save.hidden=found||d.status!=="accepted";
+          }catch(e){note.textContent=write?"副本未确认，请稍后核对。":why(e)}
+          finally{check.disabled=save.disabled=false}
+        }
+        check.onclick=()=>inspect(false);
+        save.onclick=()=>inspect(true);
+        row.append(note,check,save);
+        $("entries").append(row);
+      }
     }
     if(!entries.length)$("entries").textContent="暂无草稿和发送记录";
   }catch(e){$("entries").textContent=why(e)}

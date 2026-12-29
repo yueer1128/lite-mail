@@ -178,6 +178,7 @@ pub struct Recipient {
 #[serde(rename_all = "snake_case")]
 pub enum SendStage {
     Prepared,
+    BeforeData,
     Connect,
     Authenticate,
     Envelope,

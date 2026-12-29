@@ -686,3 +686,85 @@ pub(super) fn safe_name(name: &str) -> String {
     }
 }
 mod sections;
+
+impl Backend {
+    /// Only an explicit request may append a confirmed submission. Never retry
+    /// APPEND after a lost response, even when a later SEARCH returns no hits.
+    pub async fn sent_copy(
+        &self,
+        account: i64,
+        version: i64,
+        op: String,
+        save: bool,
+    ) -> Result<bool> {
+        use async_imap::types::NameAttribute as Attr;
+        let mut state = self.0.state.lock().await;
+        let mut stop = state.token(account)?;
+        let gate = state.gate(account);
+        drop(state);
+        let work = async {
+            let _guard = gate.lock().await;
+            let key = op.clone();
+            let (login, report) = self
+                .0
+                .local(move |db| {
+                    db.checked_config(account, version)?;
+                    Ok((db.login(account)?, db.status(account, &key)?))
+                })
+                .await?;
+            if !matches!(report.state, SendState::Accepted | SendState::Unknown)
+                || (save && report.state != SendState::Accepted)
+            {
+                return Err(Error::Blocked);
+            }
+            let mid = report.message_id;
+            if mid.len() > 512 || mid.contains(['"', '\\']) || mid.contains(char::is_control) {
+                return Err(Error::Invalid);
+            }
+            let mut session = self.0.connect_imap(&login).await?;
+            let mut sent = None;
+            {
+                let mut folders = session.list(None, Some("*")).await?;
+                while let Some(f) = folders.try_next().await? {
+                    let attrs = f.attributes();
+                    if !attrs.contains(&Attr::Sent) {
+                        continue;
+                    }
+                    let name = f.name();
+                    if sent.is_some()
+                        || [Attr::NoSelect, Attr::Junk, Attr::Trash]
+                            .iter()
+                            .any(|v| attrs.contains(v))
+                        || name.is_empty()
+                        || name.eq_ignore_ascii_case("INBOX")
+                        || name.len() > 1024
+                        || name.contains(char::is_control)
+                    {
+                        return Err(Error::Unsupported);
+                    }
+                    sent = Some(name.to_owned());
+                }
+            }
+            let folder = sent.ok_or(Error::Unsupported)?;
+            session.examine(&folder).await?;
+            if !session
+                .uid_search(format!("HEADER Message-ID \"{mid}\""))
+                .await?
+                .is_empty()
+            {
+                return Ok(true);
+            }
+            if !save {
+                return Ok(false);
+            }
+            let wire = self
+                .0
+                .local(move |db| db.claim_sent_copy(account, op))
+                .await?;
+            session.append(folder, Some("(\\Seen)"), None, wire).await?;
+            Ok(true)
+        };
+        tokio::select! {biased;_=stop.changed()=>Err(Error::Cancelled),
+        result=tokio::time::timeout(Duration::from_secs(60),work)=>result.unwrap_or(Err(Error::Timeout))}
+    }
+}

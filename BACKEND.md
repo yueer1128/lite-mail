@@ -616,6 +616,10 @@ IMAP 使用 993，Gmail 发信使用 465。Outlook 发信和连接测试共用 5
 
 只执行离线编译和脚本语法检查。统一验收需覆盖代理认证成功与拒绝、切换端点、凭据清理、系统配置变化、STARTTLS、令牌刷新，以及代理断开后的 DNS 和直连观测。
 
+### 阶段 26 · 已发送副本与中断恢复
+
+发送记录可按 Message-ID 核对唯一标记为已发送的服务器文件夹。仅 SMTP 已确认且未查到副本时，可手动确认追加原始邮件。写入前再次查重并持久化单次尝试，丢失响应后只核对，不自动重试。副本不改变投递状态。新提交在进入 DATA 前记录边界，重启时明确未到边界的恢复为失败，旧版或已越过边界的保留未知。数据库版本 12，待统一测试。
+
 ## 11. 实现前核对的资料
 
 - [Pimalaya email-lib 同步模块](https://docs.rs/email-lib/latest/email/sync/index.html) · [async-imap 连接流](https://docs.rs/async-imap/latest/async_imap/struct.Client.html) · [lettre SMTP 底层连接](https://docs.rs/lettre/latest/lettre/transport/smtp/client/struct.AsyncSmtpConnection.html)
