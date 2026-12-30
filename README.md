@@ -4,52 +4,62 @@
 
 <h1 align="center">Lite Mail</h1>
 
-<p align="center">一款面向 Windows 的轻量级邮件客户端，在一个收件箱里管理多个邮箱。</p>
+<p align="center"><strong>多个邮箱，一个收件箱。</strong></p>
+<p align="center">轻量、本地优先的 Windows 邮件客户端。按发件人聚合来信，离线也能搜索和阅读。</p>
 
 <p align="center">
-  <strong><a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-Windows-x64.zip">下载 Windows x64 测试版 · v0.1.0-beta.1（7.12 MB）</a></strong>
-  · <a href="https://github.com/yueer1128/lite-mail/releases/tag/v0.1.0-beta.1">发布说明</a>
-  · <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-Windows-x64.zip.sha256">SHA-256 校验文件</a>
+  <strong><a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-Windows-x64.zip">下载 Windows x64 版</a></strong>
+  · v0.1.0-beta.1 · 7.12 MB
+  · <a href="https://github.com/yueer1128/lite-mail/releases/tag/v0.1.0-beta.1">版本说明</a>
+  · <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-Windows-x64.zip.sha256">SHA-256</a>
 </p>
 
-**首次体验**　完整解压 ZIP，双击 `Start-Test.cmd`，再点击「添加邮箱」。需要 Microsoft Edge WebView2 Runtime。测试版尚未签名，建议使用专门的测试账号。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/inbox-dark.png">
+  <img src="docs/screenshots/inbox.png" alt="Lite Mail 统一收件箱，左侧是三个邮箱，中间将 GitHub 通知聚合为一行，右侧可逐封展开阅读">
+</picture>
 
-![浅色主题下的统一收件箱，左侧列出三个邮箱，中间按发件人分组，右侧展开一封邮件](docs/screenshots/inbox.png)
+<p align="center"><a href="docs/screenshots/inbox.png">浅色界面</a> · <a href="docs/screenshots/inbox-dark.png">深色界面</a></p>
+
+## 让重要来信更容易被看见
+
+**上百封通知，只占一行。** 像截图中的 GitHub 通知，可以按发件地址聚合。点开这一组，在右侧浏览每封邮件的主题和摘要，再展开需要处理的那一封。其他人的来信也更容易被看到。
+
+**跨邮箱查看未读和红旗邮件。** 工作邮箱和个人邮箱共用一个收件箱。要集中处理待办，可以直接打开「所有未读」或「所有红旗」。想单独查看某个账号，展开侧栏里的邮箱即可。
+
+## 断网时也能翻邮件、找资料
+
+- **本地全文搜索**　只记得邮件里的一句话？用关键词搜索已缓存的正文。找文件时，直接到附件中心按文件名查找。
+- **离线阅读与标记**　断网后仍能阅读已缓存的邮件，标为已读或加上星标。重新联网并刷新后，Lite Mail 会同步这些更改。
+- **按账号管理缓存**　可以为每个邮箱单独设置正文缓存上限。清理本地正文时，邮件列表、附件索引和草稿都会保留。
+
+## 按自己的节奏收发邮件
+
+<img align="right" src="docs/screenshots/notification.png" width="320" alt="两个账号的三封新邮件合并为一条桌面通知">
+
+**少一点打扰。** 关闭主窗口后，Lite Mail 留在系统托盘，用红点提示未读邮件。多个邮箱短时间内收到的新邮件会合并为一条通知，点击即可展开。
+
+**边查边写。** 写信窗口独立打开，方便对照原邮件整理回复。草稿自动保存在本机，稍后可以接着写。
+
+**自定义阅读空间。** 拖动分隔线调整三栏宽度，选择紧凑、标准或宽松的列表密度。浅色和深色主题都可以跟随系统切换。
+
+<br clear="right">
+
+## 下载与使用
+
+Windows x64 版需要 Microsoft Edge WebView2 Runtime。完整解压后，双击 `Start-Test.cmd` 即可使用独立数据目录。当前版本未经代码签名。
 
 <details>
-<summary>查看深色主题截图</summary>
+<summary>已有用户升级前请阅读 · 数据与隐私</summary>
 
-![深色主题下展开 GitHub 发件人分组，阅读邮件正文和其他邮件摘要](docs/screenshots/inbox-dark.png)
+直接运行 `lite-mail-desktop.exe` 会自动将日常数据库升级到版本 14，旧版无法读取升级后的数据库。请先退出旧版并备份 `%LOCALAPPDATA%\Lite-Mail`。
+
+独立启动脚本使用 `%LOCALAPPDATA%\Lite-Mail-Test`，仍会连接真实邮箱服务器。账号凭据由 Windows 凭据管理器保存，草稿和发件快照由 Windows 当前用户加密保护。收件正文、全文索引和邮件元数据在本地以明文保存。
 
 </details>
 
-## 日常使用
+## 项目文档
 
-- **集中收信**　在「所有收件箱」查看多个账号的来信，或切换到「所有未读」「所有红旗」处理待办邮件。
-- **按发件人整理**　把来自同一地址的通知合并成一组，浏览摘要后再展开感兴趣的邮件。
-- **本地搜索**　按关键词查找邮件和已缓存的正文，也可以在附件中心查找文件。
-- **离线处理**　断网时仍可阅读已缓存的邮件、修改已读状态和星标。重新联网并刷新后，应用会同步这些标记。
-- **独立写信**　在单独的窗口撰写邮件，保留收件箱里的阅读位置。稍后可从「草稿与发送记录」继续编辑。
+Lite Mail 基于 Rust、Tauri 2 和 SQLite 构建，界面使用原生 HTML、CSS 和 JavaScript。
 
-### 托盘与新邮件通知
-
-关闭主窗口后，Lite Mail 会留在系统托盘。短时间内收到的多封新邮件会合并为一条通知，点击即可展开列表。要完全退出，请右键单击托盘图标并选择「退出」。
-
-<img src="docs/screenshots/notification.png" width="368" alt="两个账号共收到三封新邮件的合并通知">
-
-*以上截图均使用模拟邮件。*
-
-## 测试数据与隐私
-
-> [!IMPORTANT]
-> `Start-Test.cmd` 将测试数据库和浏览器资料保存在 `%LOCALAPPDATA%\Lite-Mail-Test`。**直接运行 exe 会打开日常数据库并自动升级到版本 14**，旧版无法读取升级后的数据库。已有用户请先退出旧版并备份 `%LOCALAPPDATA%\Lite-Mail`。
-
-测试账号仍会连接真实邮件服务器，发信和修改邮件会影响线上邮箱。凭据保存在当前用户的 Windows 凭据管理器中，收件正文、全文索引和邮件元数据在本地以明文保存。
-
-遇到问题时，欢迎在 [GitHub Issues](https://github.com/yueer1128/lite-mail/issues) 提交 Windows 版本、邮箱服务商和复现步骤。请隐去邮件内容、地址和凭据。
-
-## 开发与测试
-
-Lite Mail 使用 Rust 和 Tauri 2 构建，界面采用原生 HTML、CSS 和 JavaScript，邮件数据存储在本地 SQLite 数据库中。
-
-[本机构建与使用](desktop/README.md) · [前端设计](FRONTEND.md) · [后端设计](BACKEND.md) · [测试与验收](ACCEPTANCE.md)
+[构建与使用](desktop/README.md) · [前端设计](FRONTEND.md) · [后端设计](BACKEND.md) · [反馈问题与建议](https://github.com/yueer1128/lite-mail/issues)
