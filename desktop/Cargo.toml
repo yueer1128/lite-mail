@@ -1,6 +1,6 @@
 [package]
 name = "lite-mail-desktop"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2024"
 publish = false
 
@@ -11,8 +11,8 @@ tauri-build = { version = "2", features = [] }
 semver = "1"
 serde_json = "1"
 ring = "0.17"
-ureq = {version="3.6", default-features=false, features=["rustls-no-provider","rustls-webpki-roots"]}
-rustls = {version="0.23", default-features=false, features=["ring"]}
+ureq = {version="3.6", default-features=false, features= ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = {version="0.23", default-features=false, features= ["ring"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol", "tray-icon"] }
 lite-mail = { path = "../backend" }
 serde = {version = "1", features = ["derive"] }

@@ -7,11 +7,11 @@
 <p align="center">多个邮箱一起看，百封通知折成一行。断网了，也能搜到缓存里的那句话。</p>
 
 <p align="center">
-  <strong><a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-x64-Setup.exe">下载 Windows x64 中文安装版 · 5.00 MiB</a></strong><br>
-  <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-x64.msi">MSI 安装包</a>　·　
-  <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/Lite-Mail-0.1.0-beta.1-x64.zip">免安装 ZIP</a>　·　
-  <a href="https://github.com/yueer1128/lite-mail/releases/tag/v0.1.0-beta.1">Beta 1 发布说明</a>　·　
-  <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.1/SHA256SUMS.txt">SHA-256</a>
+  <strong><a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.2/Lite-Mail-0.1.0-beta.2-x64-Setup.exe">下载 Windows x64 中文安装版 · 5.02 MiB</a></strong><br>
+  <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.2/Lite-Mail-0.1.0-beta.2-x64.msi">MSI 安装包</a>　·　
+  <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.2/Lite-Mail-0.1.0-beta.2-x64.zip">免安装 ZIP</a>　·　
+  <a href="https://github.com/yueer1128/lite-mail/releases/tag/v0.1.0-beta.2">Beta 2 发布说明</a>　·　
+  <a href="https://github.com/yueer1128/lite-mail/releases/download/v0.1.0-beta.2/SHA256SUMS.txt">SHA-256</a>
 </p>
 
 <p align="center"><sub>公开测试版 · 尚未签名 · 需要 Microsoft Edge WebView2 Runtime · 建议先用测试邮箱</sub></p>

@@ -1,6 +1,6 @@
 {
   "productName": "Lite Mail Beta",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "identifier": "com.litemail.desktop.beta",
   "build": {"frontendDist": "ui"},
   "app": {
@@ -13,7 +13,7 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "windows": {
-      "wix": { "version": "0.1.0.1", "language": "zh-CN" },
+      "wix": { "version": "0.1.0.2", "language": "zh-CN" },
       "nsis": {
         "languages": ["SimpChinese"],
         "installMode": "currentUser",
