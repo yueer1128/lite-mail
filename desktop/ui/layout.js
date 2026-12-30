@@ -2,15 +2,15 @@
 (()=>{
   const body=document.body;
   const panes=[
-    {name:"side",min:190,max:320,initial:230},
-    {name:"list",min:300,max:520,initial:380}
+    {name:"side",min:190,max:320,initial:200},
+    {name:"list",min:300,max:520,initial:310}
   ];
   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
   function load(key){
     try{return localStorage.getItem(key)}catch{return null}
   }
   const panel=$("appearanceDialog");
-  const defaults={sideWidth:230,listWidth:380,collapsed:false,density:"standard"};
+  const defaults={sideWidth:200,listWidth:310,collapsed:false,density:"standard"};
   let prefs;
   try{prefs=JSON.parse(load("mailLayout"))}catch{}
   if(!prefs||typeof prefs!=="object"){

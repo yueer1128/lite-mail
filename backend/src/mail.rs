@@ -306,6 +306,7 @@ impl Core {
             }
             Request::Page(folder, anchor) => {
                 let mut folders = vec![];
+                let mut roles = HashMap::new();
                 {
                     let mut list = session.list(None, Some("*")).await?;
                     while let Some(name) = list.try_next().await? {
@@ -314,6 +315,21 @@ impl Core {
                             .contains(&async_imap::types::NameAttribute::NoSelect)
                         {
                             continue;
+                        }
+                        use async_imap::types::NameAttribute as A;
+                        if let Some((_, role)) = [
+                            (A::Sent, "sent"),
+                            (A::Drafts, "drafts"),
+                            (A::Trash, "trash"),
+                            (A::Junk, "junk"),
+                            (A::Archive, "archive"),
+                            (A::All, "all"),
+                            (A::Flagged, "flagged"),
+                        ]
+                        .into_iter()
+                        .find(|(attr, _)| name.attributes().contains(attr))
+                        {
+                            roles.insert(name.name().to_owned(), role.to_owned());
                         }
                         let name = name.name();
                         if folders.len() >= 1024
@@ -432,6 +448,13 @@ impl Core {
                             return Err(Error::Limit);
                         }
                         rows.push(Row {
+                            message_id: env
+                                .message_id
+                                .as_deref()
+                                .and_then(|v| std::str::from_utf8(v).ok())
+                                .map(str::trim)
+                                .filter(|s| s.contains('@') && s.len() <= 998)
+                                .map(str::to_owned),
                             uid,
                             timestamp: item.internal_date().ok_or(Error::Protocol)?.timestamp(),
                             subject: subject(env.subject.as_deref().unwrap_or_default())?,
@@ -448,6 +471,7 @@ impl Core {
                     }
                 }
                 Ok(Change::Page {
+                    roles,
                     folders,
                     folder: folder.clone(),
                     validity,

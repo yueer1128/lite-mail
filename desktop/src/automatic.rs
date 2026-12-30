@@ -77,14 +77,9 @@ async fn run(
             Err(e) => (0, e.code()),
         };
         // Only numeric identifiers, counts and fixed error codes reach the window.
-        if window
-            .eval(format!(
-                "window.mailUpdate?.('{account}',{count},'{status}')"
-            ))
-            .is_err()
-        {
-            break;
-        }
+        let _ = window.eval(format!(
+            "window.mailUpdate?.('{account}',{count},'{status}')"
+        ));
         if count > 0 && notify && !window.is_focused().unwrap_or(true) {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
         }
@@ -114,7 +109,7 @@ async fn run(
     }
 }
 
-async fn check(backend: &Backend, account: i64) -> lite_mail::Result<u64> {
+pub(super) async fn check(backend: &Backend, account: i64) -> lite_mail::Result<u64> {
     let mark = backend.inbox_watermark(account).await?;
     backend.refresh(account, "INBOX").await?;
     match mark {

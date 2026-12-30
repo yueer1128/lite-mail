@@ -4,9 +4,9 @@ function scheduleOptions(id){
   try{
     const v=JSON.parse(localStorage.getItem("auto."+id));
     if(v&&[0,5,15,30,60].includes(v.minutes))
-      return {minutes:v.minutes,idle:v.minutes>0&&v.idle===true,startup:v.startup===true,notify:v.notify===true,seen:v.seen===true};
+      return {minutes:v.minutes,idle:v.minutes>0&&v.idle===true,startup:v.startup===true,notify:v.notify===true,seen:v.seen!==false};
   }catch{}
-  return {minutes:0,startup:false,notify:false,seen:false};
+  return {minutes:0,startup:false,notify:false,seen:true};
 }
 async function restoreSchedule(id,launch){
   const options=scheduleOptions(id);

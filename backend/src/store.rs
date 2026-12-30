@@ -3,6 +3,7 @@ mod cache;
 mod outgoing;
 mod pending;
 mod protection;
+pub(crate) mod views;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Mutex;
 
@@ -17,6 +18,7 @@ struct Coverage {
 pub(crate) struct Store {
     #[cfg(windows)]
     pub(crate) instance_lock: Option<std::fs::File>,
+    pub(crate) inbox_events: tokio::sync::broadcast::Sender<Vec<i64>>,
     coverage: Mutex<Option<Coverage>>,
     db: Mutex<Connection>,
     vault: Box<dyn Vault>,
@@ -74,7 +76,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=14 => {}
+            1..=15 => {}
             _ => return Err(Error::Unsupported),
         }
         if version < 2 {
@@ -158,6 +160,9 @@ impl Store {
             CREATE TABLE IF NOT EXISTS body_usage(seq INTEGER PRIMARY KEY AUTOINCREMENT,message INTEGER NOT NULL UNIQUE REFERENCES bodies(message) ON DELETE CASCADE,bytes INTEGER NOT NULL);
             INSERT OR IGNORE INTO body_usage(message,bytes) SELECT b.message,length(CAST(b.plain AS BLOB))+coalesce(length(CAST(f.runs AS BLOB)),0) FROM bodies b LEFT JOIN body_format f ON b.message=f.message ORDER BY b.message; PRAGMA user_version=14;")?;
         }
+        if version < 15 {
+            views::migrate(&tx)?;
+        }
         // Only new submissions carry this marker. Legacy rows remain uncertain.
         tx.execute(
             "UPDATE outbox SET state='failed',stage='\"recovery\"',error='CANCELLED'
@@ -172,6 +177,7 @@ impl Store {
         let store = Self {
             #[cfg(windows)]
             instance_lock: None,
+            inbox_events: tokio::sync::broadcast::channel(128).0,
             coverage: Mutex::new(None),
             db: Mutex::new(db),
             vault,
@@ -229,7 +235,7 @@ impl Store {
             [&c.address],
         )?;
         // A route or password change alone preserves the offline mailbox.
-        tx.execute(
+        let reset = tx.execute(
             "DELETE FROM folders WHERE account IN (
                 SELECT id FROM accounts WHERE address=?
                 AND (login<>? OR imap_host<>? OR imap_port<>?))",
@@ -253,6 +259,9 @@ impl Store {
         }
         tx.execute("DELETE FROM cleanup WHERE credential=?", [&key])?;
         tx.commit()?;
+        if reset > 0 {
+            self.inbox_changed(vec![]);
+        }
         drop(db);
         let _ = self.cleanup();
         Ok(id)
@@ -272,6 +281,7 @@ impl Store {
         )?;
         tx.execute("DELETE FROM accounts WHERE id=?", [id])?;
         tx.commit()?;
+        self.inbox_changed(vec![]);
         drop(db);
         self.cleanup()
     }
@@ -508,10 +518,17 @@ impl Store {
         })
     }
     pub fn inbox_watermark(&self, account: i64) -> Result<Option<(u32, u32)>> {
-        Ok(self.lock()?.query_row(
-            "SELECT f.validity,coalesce(max(m.uid),0) FROM folders f
-            LEFT JOIN messages m ON m.account=f.account AND m.folder=f.name AND m.validity=f.validity
-            WHERE f.account=? AND f.name='INBOX' AND f.validity IS NOT NULL GROUP BY f.validity",
+        Self::watermark(&*self.lock()?, account)
+    }
+    // Keep IDLE, the in-app indicator and the tray on the same baseline,
+    // even if the message with the highest UID has since been expunged.
+    fn watermark(db: &Connection, account: i64) -> Result<Option<(u32, u32)>> {
+        Ok(db.query_row(
+            "SELECT f.validity,max(
+                coalesce((SELECT max(hi) FROM sync_ranges WHERE account=f.account AND folder=f.name AND validity=f.validity),0),
+                coalesce((SELECT max(uid) FROM messages WHERE account=f.account AND folder=f.name AND validity=f.validity),0))
+             FROM folders f WHERE f.account=? AND f.name='INBOX'
+             AND f.validity IS NOT NULL AND f.refreshed IS NOT NULL",
             [account],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
     pub fn new_unread(&self, account: i64, (validity, uid): (u32, u32)) -> Result<u64> {
@@ -957,6 +974,10 @@ impl Store {
             .ok_or(Error::NotCached)
     }
 
+    pub(super) fn inbox_changed(&self, arrivals: Vec<i64>) {
+        let _ = self.inbox_events.send(arrivals);
+    }
+
     pub fn commit(
         &self,
         login: &Login,
@@ -969,6 +990,11 @@ impl Store {
         if Self::config(&tx, id)?.1 != login.version {
             return Err(Error::Stale);
         }
+        // Capture the previous high UID under the same transaction as FETCH.
+        // sync_ranges survives expunges and restarts. Legacy caches may have
+        // messages but no coverage records yet. Never notify for history pages.
+        let mut mark = None;
+        let mut changed = !matches!(&change, Change::Content(..));
         let refresh_flags = matches!(
             &change,
             Change::Page { .. } | Change::Batch(_) | Change::Flags(..)
@@ -1067,6 +1093,7 @@ impl Store {
                 }
             }
             Change::Page {
+                roles,
                 folders,
                 folder,
                 validity,
@@ -1075,12 +1102,21 @@ impl Store {
                 upper,
                 missing_anchor,
             } => {
+                changed = folder == "INBOX";
+                if changed && upper == u32::MAX && self.inbox_events.receiver_count() > 0 {
+                    mark = Self::watermark(&tx, id)
+                        .ok()
+                        .flatten()
+                        .filter(|(v, _)| *v == validity);
+                }
                 if upper == u32::MAX {
+                    tx.execute("DELETE FROM folder_roles WHERE account=?", [id])?;
                     for name in folders {
                         tx.execute(
                             "INSERT OR IGNORE INTO folders(account,name) VALUES(?,?)",
                             params![id, name],
                         )?;
+                        views::save_role(&tx, id, &name, roles.get(&name))?;
                     }
                     tx.execute(
                         "INSERT INTO folders VALUES(?,?,?,unixepoch())
@@ -1172,6 +1208,9 @@ impl Store {
                         r.starred,
                         r.size
                     ])?;
+                    tx.execute("INSERT OR REPLACE INTO identities(message,address,mid)
+                      SELECT id,?,? FROM messages WHERE account=? AND folder=? AND validity=? AND uid=?",
+                      params![views::sender_key(&r.sender),r.message_id,id,folder,validity,r.uid])?;
                 }
             }
         }
@@ -1183,6 +1222,14 @@ impl Store {
             return Err(Error::Cancelled);
         }
         tx.commit()?;
+        if changed {
+            // Notification errors cannot undo a successful sync.
+            let ids = mark.and_then(|(validity,uid)| {
+                db.prepare("SELECT id FROM messages WHERE account=? AND folder='INBOX' AND validity=? AND uid>? AND seen=0 ORDER BY uid DESC").ok()?
+                    .query_map(params![id,validity,uid],|r|r.get(0)).ok()?.collect::<rusqlite::Result<Vec<i64>>>().ok()
+            }).unwrap_or_default();
+            self.inbox_changed(ids);
+        }
         Ok(())
     }
 }

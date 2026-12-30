@@ -383,7 +383,7 @@ pub async fn close_editor(
     *guard = None;
     if let Some(w) = main {
         if exit {
-            let _ = w.destroy();
+            tray::quit(w.app_handle());
         } else {
             let _ = w.eval("window.draftsChanged?.()");
         }

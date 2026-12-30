@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Lite-Mail</title>
+<link rel="stylesheet" href="mail.css">
+<link rel="stylesheet" href="toast.css">
+<script src="theme.js"></script>
+<script defer src="toast.js"></script>
+<body>
+<div id="toast">
+  <div class="brand">
+    <img src="lite-mail-small.png" width="16" height="16" alt="">
+    Lite-Mail
+    <button id="dismiss" aria-label="关闭">×</button>
+  </div>
+  <button id="summary"><span id="initial"></span>
+    <span class="copy"><strong id="sender"></strong><b id="headline"></b><span id="preview"></span></span>
+    <span id="arrow" hidden></span>
+  </button>
+  <div id="items" hidden></div>
+</div>
+</body></html>

@@ -71,7 +71,7 @@ def window(pid):
     return result[0] if result else None
 
 def measure(folder, path, seconds):
-    from smoke import seed
+    from smoke import seed, exit_from_tray
     seed(folder/'Lite-Mail')
     env = dict(os.environ, LOCALAPPDATA=str(folder), WEBVIEW2_USER_DATA_FOLDER=str(folder/'webview'))
     with subprocess.Popen([path], env=env) as proc:
@@ -101,7 +101,7 @@ def measure(folder, path, seconds):
             assert not user.IsIconic(hwnd)
             sample(app, 'restored 2s')
         finally:
-            if hwnd:
+            if hwnd and not exit_from_tray(proc):
                 user.PostMessageW(hwnd, 16, 0, 0)
             try:
                 proc.wait(8)

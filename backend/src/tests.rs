@@ -24,9 +24,12 @@ impl Vault for Memory {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
-            "lite-{}-{}",
+            "lite-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -66,6 +69,7 @@ fn token() -> watch::Receiver<bool> {
 fn page(validity: u32, n: u32) -> Change {
     Change::Page {
         folders: vec!["INBOX".into()],
+        roles: HashMap::new(),
         folder: "INBOX".into(),
         validity,
         total: n,
@@ -73,6 +77,7 @@ fn page(validity: u32, n: u32) -> Change {
         missing_anchor: false,
         rows: (1..=n)
             .map(|i| Row {
+                message_id: None,
                 uid: i * 3,
                 timestamp: 123,
                 subject: format!("邮件 {i}"),
@@ -504,6 +509,45 @@ impl Server {
             assert_eq!(verbs, ["LOGIN", "LIST", "EXAMINE", "FETCH"])
         }
     }
+}
+
+#[tokio::test]
+async fn arrivals_follow_imap_commit_and_do_not_replay_after_restart() {
+    let temp = Temp::new();
+    let server = Server::new().await;
+    let (app, account) = server.backend(&temp).await;
+    let db = &app.0.store;
+    db.commit(&db.login(account).unwrap(), page(7, 52), token())
+        .unwrap();
+    let mut events = app.inbox_events();
+    let (_, a, b) = tokio::join!(
+        server.serve(false),
+        app.refresh(account, "INBOX"),
+        app.refresh(account, "INBOX")
+    );
+    a.unwrap();
+    b.unwrap();
+    let ids = events.try_recv().unwrap();
+    assert_eq!(ids.len(), 1);
+    assert!(events.try_recv().is_err());
+    let mid = ids[0];
+    assert_eq!(app.inbox_items(ids).await.unwrap()[0].subject, "probe");
+    for (seen, unread) in [(true, 52), (false, 53)] {
+        let req = Request::Edit(mid, db.location(mid).unwrap(), Edit::Seen(seen));
+        db.apply_flags(account, &req, None, token()).unwrap();
+        assert_eq!(app.inbox_unread().await.unwrap(), unread);
+        assert!(events.try_recv().unwrap().is_empty());
+    }
+    app.shutdown().await;
+    drop(app);
+    // Reopen the same database with fresh in-memory fixture credentials.
+    let (reopened, same_account) = server.backend(&temp).await;
+    assert_eq!(account, same_account);
+    let mut events = reopened.inbox_events();
+    let (_, result) = tokio::join!(server.serve(false), reopened.refresh(account, "INBOX"));
+    result.unwrap();
+    assert!(events.try_recv().unwrap().is_empty());
+    reopened.shutdown().await;
 }
 
 #[tokio::test]
@@ -1498,6 +1542,7 @@ async fn notification_excludes_read_history_and_uid_reset() {
     let (app, a) = server.backend(&f).await;
     let db = &app.0.store;
     let login = db.login(a).unwrap();
+    let mut events = app.inbox_events();
     assert_eq!(app.inbox_watermark(a).await.unwrap(), None);
     db.commit(&login, page(1, 2), token()).unwrap();
     let mark = app.inbox_watermark(a).await.unwrap().unwrap();
@@ -1508,8 +1553,28 @@ async fn notification_excludes_read_history_and_uid_reset() {
     }
     db.commit(&login, next, token()).unwrap();
     assert_eq!(app.new_unread(a, mark).await.unwrap(), 1);
+    assert!(events.try_recv().unwrap().is_empty());
+    let ids = events.try_recv().unwrap();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(app.inbox_items(ids).await.unwrap()[0].subject, "邮件 4");
+    assert_eq!(app.inbox_unread().await.unwrap(), 3);
+    db.commit(&login, page(1, 4), token()).unwrap();
+    assert!(events.try_recv().unwrap().is_empty());
+    assert_eq!(app.inbox_unread().await.unwrap(), 4);
+    db.commit(&login, page(1, 0), token()).unwrap();
+    assert_eq!(app.inbox_watermark(a).await.unwrap(), Some((1, 12)));
+    assert_eq!(app.inbox_unread().await.unwrap(), 0);
+    assert!(events.try_recv().unwrap().is_empty());
+    db.commit(&login, page(1, 4), token()).unwrap();
+    assert!(events.try_recv().unwrap().is_empty());
+    assert_eq!(
+        db.commit(&login, page(1, 5), watch::channel(true).1),
+        Err(Error::Cancelled)
+    );
+    assert!(events.try_recv().is_err());
     db.commit(&login, page(2, 7), token()).unwrap();
     assert_eq!(app.new_unread(a, mark).await.unwrap(), 0);
+    assert!(events.try_recv().unwrap().is_empty());
 }
 #[tokio::test]
 async fn filtered_pages_bind_scope_and_skip_nonmatches() {
@@ -1962,7 +2027,7 @@ fn upgrade_v1_is_atomic() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        14
+        15
     );
 }
 
@@ -2558,4 +2623,94 @@ fn cache_budget_removes_oldest_payload_and_invalidates_coverage() {
     assert_eq!(count(), 1);
     assert_eq!(db.body(1), Err(Error::NotCached));
     assert_eq!(db.body(2).unwrap(), "body 2");
+}
+
+#[test]
+fn sender_view_ranks_before_paging_and_deduplicates_labels() {
+    let f = Temp::new();
+    let db = f.db();
+    let a = save(&db, config(1));
+    let login = db.login(a).unwrap();
+    let mut data = page(1, 120);
+    if let Change::Page { rows, .. } = &mut data {
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.sender = if i < 110 {
+                "Same <a@EXAMPLE.test>"
+            } else {
+                "Same <b@example.test>"
+            }
+            .into();
+            r.message_id = Some(format!("<{i}@example.test>"));
+            r.seen = i != 1;
+        }
+    }
+    db.commit(&login, data, token()).unwrap();
+    let mut label = page(1, 1);
+    if let Change::Page {
+        folder,
+        folders,
+        roles,
+        rows,
+        ..
+    } = &mut label
+    {
+        *folder = "Label".into();
+        folders.push(folder.clone());
+        roles.insert(folder.clone(), "sent".into());
+        rows[0].message_id = Some("<1@example.test>".into());
+    }
+    db.commit(&login, label, token()).unwrap();
+    let query = || MailView {
+        view: "physical".into(),
+        folder: "INBOX".into(),
+        ..Default::default()
+    };
+    assert_eq!(db.mail_view(query()).unwrap().items.len(), 50);
+    let sql = rusqlite::Connection::open(&f.0).unwrap();
+    sql.execute(
+        "INSERT INTO sender_rules VALUES(?,'a@example.test','on',0)",
+        [a],
+    )
+    .unwrap();
+    let page = db.mail_view(query()).unwrap();
+    assert_eq!((page.items.len(), page.unread), (11, 1));
+    let item = page.items.last().unwrap();
+    assert_eq!(
+        (item.count, item.seen, item.subject.as_str()),
+        (110, false, "邮件 110")
+    );
+    let members = || MailView {
+        account: Some(a.to_string()),
+        member: item.address.clone(),
+        ..query()
+    };
+    let one = db.mail_view(members()).unwrap();
+    let two = db
+        .mail_view(MailView {
+            before: one.next,
+            ..members()
+        })
+        .unwrap();
+    assert_eq!(two.items[0].subject, "邮件 60");
+    let search = db
+        .mail_view(MailView {
+            term: "邮件 10".into(),
+            ..query()
+        })
+        .unwrap();
+    assert_eq!(search.items[0].count, 11);
+    for view in ["unread", "sent"] {
+        let page = db
+            .mail_view(MailView {
+                view: view.into(),
+                ..query()
+            })
+            .unwrap();
+        assert_eq!(page.unread, 1);
+        assert_eq!(page.items.len(), 1);
+    }
+    sql.execute("DELETE FROM messages WHERE id=?", [&item.id])
+        .unwrap();
+    let page = db.mail_view(query()).unwrap();
+    assert_eq!(page.items.last().unwrap().count, 109);
 }

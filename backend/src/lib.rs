@@ -20,6 +20,7 @@ pub use accounts::{Account, Config};
 pub use network::{ProxyAuth, Route};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use store::Store;
+pub use store::views::*;
 use tokio::sync::{Mutex, RwLock, Semaphore, watch};
 use tokio_rustls::{TlsConnector, rustls};
 use zeroize::Zeroizing;
@@ -140,6 +141,7 @@ struct Location {
     uid: u32,
 }
 struct Row {
+    message_id: Option<String>,
     uid: u32,
     timestamp: i64,
     subject: String,
@@ -152,6 +154,7 @@ enum Change {
     Folder(FolderEdit),
     Page {
         folders: Vec<String>,
+        roles: HashMap<String, String>,
         folder: String,
         validity: u32,
         rows: Vec<Row>,

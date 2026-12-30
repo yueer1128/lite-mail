@@ -4,6 +4,8 @@ mod automatic;
 mod editor;
 #[cfg(windows)]
 mod memory;
+mod toast;
+mod tray;
 use lite_mail::{Backend, Cursor, Error, Route};
 use serde::Serialize;
 use std::{collections::VecDeque, sync::Mutex};
@@ -154,6 +156,46 @@ async fn older(
         .backend
         .older_page(id(&account)?, folder, id(&version)?)
         .await?)
+}
+#[tauri::command]
+async fn unread_targets(
+    app: State<'_, Desktop>,
+    query: lite_mail::MailView,
+) -> Reply<Vec<(String, String, String)>> {
+    Ok(app.backend.unread_targets(query).await?)
+}
+#[tauri::command]
+async fn mail_view(
+    app: State<'_, Desktop>,
+    query: lite_mail::MailView,
+) -> Reply<lite_mail::ViewPage> {
+    Ok(app.backend.mail_view(query).await?)
+}
+#[tauri::command]
+async fn sender_rules(
+    app: State<'_, Desktop>,
+    change: Option<(String, String, String, String)>,
+) -> Reply<Vec<lite_mail::SenderRule>> {
+    let change = if let Some((a, v, address, mode)) = change {
+        Some((id(&a)?, id(&v)?, address, mode))
+    } else {
+        None
+    };
+    Ok(app.backend.sender_rules(change).await?)
+}
+#[tauri::command]
+async fn suggestion(
+    app: State<'_, Desktop>,
+    account: Option<String>,
+) -> Reply<Option<lite_mail::Candidate>> {
+    Ok(app
+        .backend
+        .suggestion(account.as_deref().map(id).transpose()?)
+        .await?)
+}
+#[tauri::command]
+async fn directory(app: State<'_, Desktop>) -> Reply<Vec<lite_mail::DirectoryEntry>> {
+    Ok(app.backend.directory().await?)
 }
 #[tauri::command]
 async fn messages(
@@ -380,6 +422,10 @@ fn main() {
                 editor: Default::default(),
                 cursors: Mutex::default(),
             });
+            let resident = tray::install(app.handle()).is_ok();
+            if !resident {
+                eprintln!("Lite-Mail: tray unavailable, using normal window close");
+            }
             let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_navigation(allowed)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -388,13 +434,11 @@ fn main() {
             memory::watch(&window);
             let handle = app.handle().clone();
             window.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                    && let Some(editor) = handle.get_webview_window("compose")
-                {
+                if resident && let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = editor.unminimize();
-                    let _ = editor.set_focus();
-                    let _ = editor.eval("window.requestClose?.(true)");
+                    if let Some(main) = handle.get_webview_window("main") {
+                        let _ = main.hide();
+                    }
                 }
             });
             Ok(())
@@ -402,12 +446,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             inboxes,
             automatic::schedule,
+            toast::toast_data,
+            toast::toast_action,
+            toast::inbox_item,
             known_files,
             cached_snippets,
             folders,
             actions::edit_folder,
             actions::rules,
             older,
+            unread_targets,
+            mail_view,
+            sender_rules,
+            suggestion,
+            directory,
             messages,
             body,
             refresh,
@@ -440,6 +492,11 @@ fn main() {
         .expect("desktop initialization")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Ok(mut timers) = app.state::<Desktop>().timers.lock() {
+                    for (_, task) in timers.drain() {
+                        task.abort();
+                    }
+                }
                 tauri::async_runtime::block_on(app.state::<Desktop>().backend.shutdown())
             }
         });

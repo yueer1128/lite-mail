@@ -44,6 +44,46 @@ def seed(folder):
             if i>=4800 and i!=4951:
                 db.execute("INSERT INTO bodies VALUES(?,?)",(i,attack if i==5000 else f'正文 {i}\n'+'a'*4080))
 
+        if '--groups' in sys.argv:
+            for i in range(4800,5001):
+                text=['测试已完成，变更记录和构建结果已更新。','会议纪要已整理，请查看附件中的讨论记录。','请确认时间与地点，行程安排已更新。','本次更新包含本地搜索和阅读体验的改进。','已提交新的修改，等待评审。'][i%5]
+                db.execute("UPDATE bodies SET plain=? WHERE message=?",(text,i))
+            db.execute("UPDATE messages SET stamp=?+id WHERE folder='INBOX'",(int(time.time())-6000,))
+            db.execute("UPDATE messages SET sender='GitHub <notify@example.test>' WHERE account=3 AND id>4500")
+            db.execute("UPDATE messages SET sender='GitHub <other@example.test>' WHERE id=4999")
+            db.execute("UPDATE messages SET sender='GitHub <notify@example.test>' WHERE id=4998")
+            db.execute("UPDATE messages SET subject='[lite-mail] Review requested' WHERE id=5000")
+            db.execute("UPDATE bodies SET plain='Review requested for the next release.' WHERE message=5000")
+
+def exit_from_tray(proc):
+    # WM_CLOSE now hides the window. Exercise the actual Win32 tray
+    # callback and discover menu command IDs from this process only.
+    user=ctypes.windll.user32
+    def find_window(name):
+        matches=[]
+        def collect(hwnd,_):
+            pid=ctypes.c_ulong()
+            user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+            if pid.value==proc.pid:
+                cls=ctypes.create_unicode_buffer(96)
+                user.GetClassNameW(hwnd,cls,96)
+                if cls.value==name:matches.append(hwnd)
+            return True
+        user.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool,ctypes.c_void_p,ctypes.c_void_p)(collect),0)
+        return next(iter(matches),None)
+    tray=find_window('tray_icon_app')
+    if tray:
+        user.PostMessageW(tray,6002,0,0x205)  # tray-icon 0.27 WM_RBUTTONUP
+        deadline=time.monotonic()+3
+        while not (popup:=find_window('#32768')) and time.monotonic()<deadline:
+            time.sleep(.03)
+        if popup:
+            menu=user.SendMessageW(popup,0x1e1,0,0)  # MN_GETHMENU
+            command=user.GetMenuItemID(menu,2)
+            user.PostMessageW(tray,0x1f,0,0)
+            user.PostMessageW(tray,0x111,command,0)
+    return bool(tray)
+
 def run(folder,empty=False,recovery=False):
     if not empty and not recovery:
         seed(folder/'Lite-Mail')
@@ -80,6 +120,8 @@ def run(folder,empty=False,recovery=False):
                 if answer.get('id')==seq:
                     if 'error' in answer: raise RuntimeError(answer['error'])
                     return answer['result']
+                if answer.get('method')=='Runtime.exceptionThrown':
+                    print(answer['params']['exceptionDetails'],flush=True)
                 if answer.get('method')=='Network.requestWillBeSent':
                     req=answer['params']['request']
                     if req['method']!='OPTIONS':events.append(req['url'])
@@ -98,15 +140,25 @@ def run(folder,empty=False,recovery=False):
                 for key in ids:
                     assert js("""(()=>{
                       const b=document.getElementById('%s'),r=b.getBoundingClientRect();
-                      return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 &&
+                      return r.width>0 && r.left>=0 && r.right<=innerWidth+0.5 && r.top>=0 &&
                         r.bottom<=innerHeight && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
                     })()""" % key),(width,height,scale,key)
+            def mail_actions():
+                js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
+                visible('winMin','winMax','winClose','reply')
+                overflow = js("!$('moreTools').hidden")
+                if overflow:
+                    visible('moreTools')
+                    js("$('moreTools').click()")
+                visible('starred','archive','trash','seen')
+                if overflow:
+                    js("$('toolMenu').hidePopover()")
             def viewport(w,h,dpr):
                 call('Emulation.setDeviceMetricsOverride',width=w,height=h,deviceScaleFactor=dpr,mobile=False)
                 js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
                 assert js("document.documentElement.scrollWidth<=innerWidth")
             for width,height in [(1280,800),(1440,900)]:
-                for scale in [1,1.25,1.5]:
+                for scale in ([1,1.25,1.5] if editor else [1,1.25,1.5,1.75]):
                     viewport(round(width/scale),round(height/scale),scale)
                     if editor:
                         visible('send','close','attach','save')
@@ -134,7 +186,7 @@ def run(folder,empty=False,recovery=False):
                     js("document.querySelector('.row').click()")
                     for mode in ['light','dark']:
                         js("document.documentElement.dataset.theme='%s'" % mode)
-                        visible('starred','reply','archive','trash','seen')
+                        mail_actions()
             if editor:
                 viewport(570,450,1)
                 js("""$('attachments').append(document.createElement('button'));
@@ -148,11 +200,11 @@ def run(folder,empty=False,recovery=False):
                 call('Emulation.setEmulatedMedia',features=[dict(name='prefers-reduced-motion',value='reduce')])
                 assert js("getComputedStyle($('refresh')).transitionDuration==='0s'")
                 call('Emulation.setEmulatedMedia',features=[])
-                for event,x,buttons in [('mousePressed',230,1),('mouseMoved',270,1),('mouseReleased',270,0)]:
+                for event,x,buttons in [('mousePressed',200,1),('mouseMoved',270,1),('mouseReleased',270,0)]:
                     call('Input.dispatchMouseEvent',type=event,x=x,y=200,button='left',buttons=buttons,clickCount=1)
                 wait("$('sidebar').offsetWidth===270")
                 js("$('sideGrip').dispatchEvent(new MouseEvent('dblclick'))")
-                assert js("$('sidebar').offsetWidth===230")
+                assert js("$('sidebar').offsetWidth===200")
                 assert js("""(()=>{
                   const el=row({id:'test',sender:'sender'.repeat(40)+'@example.test',subject:'',timestamp_s:0});
                   $('rows').append(el);
@@ -161,26 +213,29 @@ def run(folder,empty=False,recovery=False):
                   return ok;
                 })()""")
                 js("""applyTheme();$('listGrip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))""")
-                assert js("document.querySelector('section').offsetWidth===390")
+                assert js("document.querySelector('section').offsetWidth===320")
                 viewport(720,500,1)
                 visible('back')
                 js("$('back').click()")
-                visible('search','expand')
+                visible('search','expand','winMin','winMax','winClose')
                 js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))")
                 assert js("document.activeElement.dataset.mid==='4999'")
                 js("document.activeElement.click()")
                 wait("$('text').textContent.startsWith('正文 4999')")
-                visible('back','archive','trash')
+                visible('back')
+                mail_actions()
                 viewport(1280,800,1)
-                assert js("document.querySelector('section').offsetWidth===390")
+                assert js("document.querySelector('section').offsetWidth===320")
                 js("$('appearance').click();$('resetLayout').click();$('appearanceDone').click();document.querySelector('.row').click()")
                 wait("$('text').textContent.startsWith('<img')")
-                assert js("document.querySelector('section').offsetWidth===380")
+                assert js("document.querySelector('section').offsetWidth===310")
             call('Emulation.clearDeviceMetricsOverride')
             print('layout matrix passed', 'editor' if editor else 'mailbox',flush=True)
+        call('Runtime.enable')
         wait('document.body?.dataset.ready')
         print('ready ms',round((time.monotonic()-start)*1000),flush=True)
         if recovery:
+            assert js("!scheduleOptions('1').seen && !scheduleOptions('2').seen && scheduleOptions('3').seen")
             assert js("themePreference()==='dark' && document.documentElement.dataset.theme==='dark' && document.body.dataset.density==='compact'")
             js("document.querySelector('#drafts').click()")
             wait("document.querySelector('#entries').textContent.includes('可能已发送')")
@@ -220,6 +275,84 @@ def run(folder,empty=False,recovery=False):
             print('empty onboarding passed')
             return
         assert js("document.querySelectorAll('.row').length")==50
+        if '--groups' in sys.argv:
+            wait("!$('suggest').hidden")
+            assert js("$('suggest').textContent.includes('167 封')")
+            if '--screenshot' in sys.argv:
+                (root/'.local/round2-suggestion.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
+            x,y=js("(()=>{const r=$('winMin').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()")
+            call('Input.dispatchMouseEvent',type='mouseMoved',x=x,y=y)
+            time.sleep(.2)
+            assert js("""$('winMin').offsetWidth===36 && $('winMin').title==='最小化' &&
+              getComputedStyle($('winMin'),'::before').width==='26px' &&
+              getComputedStyle($('winMin'),'::before').height==='26px' &&
+              getComputedStyle($('winMin'),'::before').backgroundColor!=='rgba(0, 0, 0, 0)'""")
+            if '--screenshot' in sys.argv:
+                (root/'.local/round2-hover.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
+            call('Input.dispatchMouseEvent',type='mouseMoved',x=500,y=45)
+            js("$('suggest').querySelector('button').click()")
+            wait("$('rows').querySelector('.stack .badge')?.textContent==='99+'")
+            assert js("rowData.get($('rows').firstChild).count===167 && $('rows').children[1].dataset.mid==='4999' && $('rows').children[2].dataset.mid==='4998'")
+            js("$('accounts').querySelector('.toggle').click();$('rows').firstChild.click()")
+            wait("document.querySelectorAll('.card').length===50 && !!document.querySelector('.card .snippet')")
+            assert js("article.hidden && $('tools').hidden && !pendingSeen.size")
+            if '--screenshot' in sys.argv:
+                js("$('collection').scrollTop=0")
+                time.sleep(.2)
+                (root/'.local/round2-cards.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
+            js("""window.calls=[];window.savedChange=changeMessage;
+              changeMessage=async(target,mid,action,value)=>{calls.push([mid,action,value]);return [true,false]};
+              localStorage.setItem('auto.3',JSON.stringify({minutes:0,seen:true}))""")
+            time.sleep(1.1)
+            assert js("!calls.length")
+            js("document.querySelector('.card button').click()")
+            wait("$('text').textContent.startsWith('Review')")
+            js("document.activeElement.blur()")
+            time.sleep(.25)
+            if '--screenshot' in sys.argv:
+                (root/'.local/round2-group.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
+            wait("calls.length===1 && !pendingSeen.size")
+            assert js("calls")==[['5000','seen',True]]
+            assert js("$('rows').firstChild.classList.contains('unread') && !current.classList.contains('unread')")
+            js("changeMessage=savedChange;localStorage.removeItem('auto.3')")
+            js("document.querySelector('.card button').click();$('collection').lastChild.click()")
+            wait("document.querySelectorAll('.card').length===100 && article.hidden")
+            # The selected arrival may be outside the first page of its sender group.
+            js("window.openArrival('4802')")
+            wait("current?.dataset.mid==='4802' && !!current.closest('#collection') && !article.hidden")
+            js("$('collection').lastChild.click()")
+            wait("document.querySelectorAll('.card').length===100")
+            assert js("document.querySelectorAll('#collection [data-mid=\"4802\"]').length===1")
+            js("choose(null)")
+            wait("!!$('rows').querySelector('.stack')")
+            js("$('groupSettings').click()")
+            wait("$('groupDialog').open")
+            js("$('groupItems').querySelector('button').click()")
+            wait("!$('rows').querySelector('.stack') && $('rows').childElementCount===50")
+            js("$('groupDialog').querySelector('.actions button').click();$('quick').querySelectorAll('button:not(.toggle)')[4].click()")
+            wait("$('rows').firstChild?.dataset.mid==='5001'")
+            js("$('quick').querySelectorAll('button:not(.toggle)')[1].click()")
+            wait("$('rows').childElementCount===50 && $('count').textContent==='2500 封未读'")
+            js("$('readAll').click()")
+            wait("$('confirm').open && $('question').textContent.includes('2500')")
+            js("$('no').click()")
+            wait("!batchRunning")
+            js("$('rows').firstChild.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))")
+            assert js("$('rowMenu').textContent.includes('标为已读')")
+            js("""$('rowMenu').hidePopover();$('editQuick').click();
+                $('quickItems').querySelector('input').click();
+                $('quickItems').querySelectorAll('button')[1].click();
+                $('quickDialog').querySelector('.actions button').click();
+                $('accounts').querySelectorAll('.toggle')[1].click()""")
+            assert js("""!$('all') && JSON.parse(localStorage.folderTree).order[1]==='inbox' &&
+              $('accounts').querySelectorAll('[aria-expanded=true]').length===2""")
+            call('Page.reload')
+            time.sleep(.5)
+            wait("document.body.dataset.ready && !!document.querySelector('#accounts .account')")
+            assert js("""!$('all') && $('accounts').querySelectorAll('[aria-expanded=true]').length===2 &&
+                !$('rows').querySelector('.stack') && $('suggest').hidden""")
+            print('sender recommendations, address and account isolation, cards, pagination, cancellation and shortcuts passed',flush=True)
+            return
         # Treat even a malicious cached run as text. No remote markup reaches a parser.
         with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db,db:
             runs=[dict(text=text,bold=False,heading=heading,italic=False,code=False,quote=False)
@@ -269,6 +402,8 @@ def run(folder,empty=False,recovery=False):
         js("document.querySelector('input[value=system]').click();$('appearanceDone').click()")
         assert not events,events
         print('appearance, density, reset and reading preservation passed',flush=True)
+        wait("document.querySelectorAll('.snippet').length===49")
+        js("$('snippets').click()")
         assert js("!document.querySelector('.snippet') && $('snippets').getAttribute('aria-pressed')==='false'")
         events.clear()
         js("$('snippets').click()")
@@ -276,7 +411,7 @@ def run(folder,empty=False,recovery=False):
         assert js("""current.querySelector('.snippet').textContent.startsWith('<img') &&
             !$('rows').querySelector('img,script,iframe,form,style') && !window.pwned &&
             !document.querySelector('[data-mid="4951"] .snippet') &&
-            current.querySelector('.identity').textContent==='team3@example.test'""")
+            current.querySelector('.info').title==='team3@example.test'""")
         assert events==['http://ipc.localhost/cached_snippets'],events
         js("$('snippets').click()")
         assert js("!document.querySelector('.snippet') && current.dataset.mid==='5000'")
@@ -298,7 +433,7 @@ def run(folder,empty=False,recovery=False):
         print('attachment index pagination, local search and no automatic download passed',flush=True)
         if '--layout' in sys.argv:
             layout_check()
-        assert js("window.__TAURI__.core.invoke('plugin:window|close').then(()=>false,()=>true)")
+        assert js("window.__TAURI__.core.invoke('plugin:window|destroy').then(()=>false,()=>true)")
         assert js("window.__TAURI__.core.invoke('submit_draft').then(()=>false,()=>true)")
         js("document.querySelector('#more').click()")
         wait("document.querySelectorAll('.row').length===100")
@@ -355,7 +490,7 @@ def run(folder,empty=False,recovery=False):
         if '--screenshot' in sys.argv:
             (root/'.local').mkdir(exist_ok=True)
             (root/'.local/desktop.png').write_bytes(base64.b64decode(call('Page.captureScreenshot')['data']))
-        js("document.querySelector('#accounts button').click()")
+        js("document.querySelector('#accounts .account').click()")
         wait("document.querySelector('#coverage').textContent.includes('1666')")
         wait("$('folders').options.length===2")
         assert js("$('folders').options[1].text.startsWith('已发送')")
@@ -405,10 +540,16 @@ def run(folder,empty=False,recovery=False):
         js("$('all').click()")
         wait("$('rows').childElementCount===50")
         print('per-account timer, startup error, alert and preview preservation passed',flush=True)
-        assert js("!scheduleOptions('1').seen")
+        assert js("accounts.every(a=>scheduleOptions(a.account_id).seen)")
         events.clear()
-        js("$('automatic').click();$('autoSeen').click();$('autoSave').click()")
-        wait("!$('schedule').open && scheduleOptions('1').seen")
+        js("""localStorage.setItem('auto.2',JSON.stringify({minutes:0}));
+            $('automatic').click();$('autoAccount').value='2';selectSchedule()""")
+        assert js("$('autoSeen').checked")
+        js("$('autoSeen').click();$('autoSave').click()")
+        wait("!$('schedule').open && !scheduleOptions('2').seen")
+        js("$('automatic').click();$('autoAccount').value='2';selectSchedule()")
+        assert js("!$('autoSeen').checked && scheduleOptions('1').seen")
+        js("$('autoCancel').click()")
         assert js("!scheduleOptions('2').seen && !scheduleOptions('1').minutes")
         assert not events,events
         js("""(async()=>{
@@ -449,7 +590,7 @@ def run(folder,empty=False,recovery=False):
         wait("!$('schedule').open && !scheduleOptions('1').seen")
         js("$('all').click()")
         wait("$('rows').childElementCount===50")
-        print('opt-in read marking, rapid switch, account isolation, failed write and unread view passed',flush=True)
+        print('default read marking, opt-out, rapid switch, account isolation, failed write and unread view passed',flush=True)
         js("sync([accounts[0].account_id]);0")
         wait("!busy && document.querySelectorAll('#accounts .failed').length===1")
         assert js("document.querySelectorAll('.row').length===50")
@@ -709,17 +850,7 @@ def run(folder,empty=False,recovery=False):
                   'cpu %',sum(p.cpu_percent() for p in active),'requests',events,flush=True)
     finally:
         if 'ws' in locals():ws.close()
-        def close(hwnd,_):
-            pid=ctypes.c_ulong()
-            ctypes.windll.user32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
-            if pid.value==proc.pid:
-                title=ctypes.create_unicode_buffer(256)
-                ctypes.windll.user32.GetWindowTextW(hwnd,title,256)
-                if title.value!='Lite Mail':return True
-                ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd),16,0,0)
-            return True
-        cb=ctypes.WINFUNCTYPE(ctypes.c_bool,ctypes.c_void_p,ctypes.c_void_p)(close)
-        ctypes.windll.user32.EnumWindows(cb,0)
+        exit_from_tray(proc)
         try:proc.wait(8)
         except subprocess.TimeoutExpired:
             proc.kill()

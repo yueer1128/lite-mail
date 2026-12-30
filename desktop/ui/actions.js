@@ -218,6 +218,7 @@ $("manageFolders").onclick=async()=>{
   $("manageFolders").disabled=true;
   try{
     const dest=await invoke("edit_folder",{...target,source,action,name:name.value});
+    directorySource=null;
     if(account===target.account&&folder===source)choose(account,dest||"INBOX");
   }catch(e){
     if(account===target.account)$("notice").textContent=e.code==="UNSUPPORTED"?
@@ -233,7 +234,7 @@ async function chooseDestination(m,el){
   const folders=await invoke("folders",{account:m.account_id});
   if(el&&(current!==el||!el.isConnected))return;
   const names=new Set(["INBOX",...folders.map(f=>f.name)]);
-  names.delete(folder);
+  names.delete(m.folder||folder);
   if(!names.size){
     $(el?"actionError":"notice").textContent="没有其他可用文件夹，请刷新邮箱后重试。";
     return;
@@ -249,7 +250,7 @@ async function chooseDestination(m,el){
 }
 // Keep the current message readable until the user leaves the unread view.
 function removeReadRow(){
-  if(filter!=="unread"||!current||!rowData.get(current)?.seen)return false;
+  if(group||(filter!=="unread"&&view!=="unread")||!current||!rowData.get(current)?.seen)return false;
   current.remove();
   current=null;
   return true;
@@ -264,9 +265,11 @@ function queueSeen(m,el,seq,version){
     messageControls.forEach(k=>$(k).disabled=true);
     try{
       const flags=await changeMessage({account:m.account_id,version},m.id,"seen",true);
+      const previous=m.seen;
       [m.seen,m.starred]=flags;
+      if(el.isConnected)updateCounts(m,previous);
       if(el.isConnected){
-        if(filter==="unread"&&m.seen&&(current!==el||!document.body.classList.contains("reading"))){
+        if(!group&&(filter==="unread"||view==="unread")&&m.seen&&(current!==el||!document.body.classList.contains("reading"))){
           if(current===el)showEmpty("选择一封邮件","已更新筛选结果。");
           el.remove();
           if(!$("rows").childElementCount)await list();
@@ -274,7 +277,7 @@ function queueSeen(m,el,seq,version){
         }
         else{
           el.classList.toggle("unread",!m.seen);
-          el.querySelector(".headline").textContent=(m.starred?"★ ":"")+(m.subject||"无主题");
+          el.querySelector(".headline").textContent=(m.starred&&!el.matches(".summary")?"★ ":"")+(m.subject||"无主题");
           renderInfo(el,m);
           if(current===el){
             $("seen").textContent=m.seen?"标为未读":"标为已读";
@@ -348,12 +351,17 @@ function showActions(m,el,reset=true){
         if(action==="move"&&(!destination||current!==el||!el.isConnected))return;
         const result=await changeMessage(target,m.id,action,move||!m[action],destination);
         if(el.isConnected){
-          if(move){
+          if(group||view!=="physical"||move&&$("rows").querySelector(".stack")){
+            await list();
+          }else if(move){
+            if(!m.seen)setUnread(Math.max(0,parseInt($("count").textContent)-1));
             const adjacent=el.nextElementSibling||el.previousElementSibling;
             el.remove();
             if(current===el){if(adjacent)openBody(rowData.get(adjacent),adjacent,false,false);else await list()}
           }else{
+            const previous=m.seen;
             [m.seen,m.starred]=result;
+            updateCounts(m,previous);
             if((filter==="unread"&&m.seen)||(filter==="starred"&&!m.starred)){
               el.remove();
               if(!$("rows").childElementCount)await list();
@@ -449,6 +457,7 @@ window.draftsChanged=()=>{if($("library").open)library()};
 $("search").oncompositionstart=()=>{composing=true;clearTimeout(timer)};
 $("search").oncompositionend=()=>{composing=false;clearTimeout(timer);timer=setTimeout(()=>list(),180)};
 document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&document.querySelector(":popover-open"))return;
   if(e.isComposing||composing||e.keyCode===229||document.querySelector("dialog[open]"))return;
   if(e.ctrlKey&&["f","n"].includes(e.key.toLowerCase())){
     e.preventDefault();
@@ -545,6 +554,12 @@ function togglePick(el){
 }
 function selectRows(active){
   if(active&&removeReadRow()&&!$("rows").childElementCount){list();return}
+  if(active&&$("rows").querySelector(".stack")){
+    list(false,true);return;
+  }
+  if(!active&&selecting&&[...$("rows").children].some(el=>rowData.get(el).grouped)){
+    list();return;
+  }
   selecting=active;
   $("batch").hidden=!active;
   $("selectMode").textContent=active?"退出多选":"多选";
@@ -580,10 +595,14 @@ $("applyBatch").onclick=async()=>{
   const groups=new Map();
   for(const el of selected){
     const m=rowData.get(el);
-    if(!groups.has(m.account_id))groups.set(m.account_id,[]);
-    groups.get(m.account_id).push(el);
+    const key=JSON.stringify([m.account_id,m.folder]);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(el);
   }
-  const batches=[...groups].map(([id,rows])=>({target:versioned(id),name:address(id),rows}));
+  const batches=[...groups.values()].map(rows=>{
+    const m=rowData.get(rows[0]);
+    return {target:versioned(m.account_id),name:address(m.account_id)+" · "+folderLabel(m.folder),folder:m.folder,rows};
+  });
   const scope=batches.map(({name,rows})=>name+" · "+rows.length+" 封").join("\n");
   const label=$("batchAction").selectedOptions[0].textContent;
   const seq=generation;
@@ -593,7 +612,7 @@ $("applyBatch").onclick=async()=>{
   try{
     if(choice==="move"){
       for(const b of batches){
-        b.destination=await chooseDestination({account_id:b.target.account,subject:b.rows.length+" 封邮件"},null);
+        b.destination=await chooseDestination({account_id:b.target.account,folder:b.folder,subject:b.rows.length+" 封邮件"},null);
         if(!b.destination||seq!==generation)return;
       }
     }
@@ -622,7 +641,9 @@ $("applyBatch").onclick=async()=>{
           const m=rowData.get(el),flags=confirmed.get(m.id);
           if(!flags)continue;
           done++;
+          const previous=m.seen;
           Object.assign(m,flags);
+          updateCounts(m,previous);
           if((filter==="unread"&&m.seen)||(filter==="starred"&&!m.starred))el.remove();
           else el.replaceWith(row(m));
         }
@@ -634,7 +655,7 @@ $("applyBatch").onclick=async()=>{
       (attempted<selected.length?"已停止，剩余 "+(selected.length-attempted)+" 封未提交。":"")+
       (attempted>done?(attempted-done)+" 封未确认，请先刷新核对。"+reason:"")+
       (left?"其余邮件已保留选择。":"");
-    if(!$("rows").childElementCount)await list();
+    if(!$("rows").childElementCount||(!left&&(moving||view!=="physical")))await list();
     accounts=await invoke("inboxes");
     renderAccounts();
     loadFolders();

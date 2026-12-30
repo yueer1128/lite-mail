@@ -71,6 +71,9 @@ impl Store {
             return Err(Error::Cancelled);
         }
         tx.commit()?;
+        if loc.folder == "INBOX" && !star {
+            self.inbox_changed(vec![]);
+        }
         if matches!(edit, Edit::Batch(..)) {
             Ok(Outcome::Batch(rows))
         } else {

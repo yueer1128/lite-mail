@@ -47,6 +47,7 @@ function node(tag, cls, text) {
   return el;
 }
 function showEmpty(title, guide){
+  closeCollection();
   current=null;
   $("tools").hidden=true;
   reading++;
@@ -59,24 +60,8 @@ function showEmpty(title, guide){
   $("start").hidden=accounts.length!==0;
 }
 function renderAccounts(){
-  $("accounts").replaceChildren();
-  $("all").setAttribute("aria-pressed",String(account===null));
-  for (const a of accounts){
-    const button=node("button","","");
-    button.append(node("span","crop",a.address));
-    if(a.unread!==null)button.append(node("small","",a.unread));
-    const failure=syncErrors.get(a.account_id);
-    const last=a.last_refresh===null?"尚未同步":"上次同步 "+fmt(a.last_refresh);
-    const route=({direct:"直连",system:"Windows 系统代理",socks5:"SOCKS5",http_connect:"HTTP 代理"})[a.route]||a.route;
-    const pending=a.pending_flags?a.pending_flags+" 项标记待同步 · ":"";
-    const status=syncing.has(a.account_id)?"正在同步…":failure?"同步失败 · "+failure:last;
-    button.append(node("span","sync crop"+(failure?" failed":""),pending+status));
-    button.title=[a.address,route,pending+last,failure].filter(Boolean).join(" · ");
-    button.setAttribute("aria-pressed",String(account===a.account_id));
-    button.onclick=()=>choose(a.account_id);
-    $("accounts").append(button);
-  }
-  $("scope").textContent=address(account)||"所有收件箱";
+  drawTree();
+  if(directorySource!==accounts)refreshDirectory();
   $("refresh").disabled=busy||!accounts.length;
   $("selectMode").disabled=busy;
   if(selecting)$("applyBatch").disabled=busy||!pickedRows().length;
@@ -86,6 +71,7 @@ function renderAccounts(){
 }
 function setFilter(value){
   filter=value;
+  $("filterMenu").classList.toggle("active",value!=="all");
   for(const button of $("filters").children)button.setAttribute("aria-pressed",String(button.dataset.filter===value));
 }
 for(const button of $("filters").children)button.onclick=()=>{
@@ -94,7 +80,8 @@ for(const button of $("filters").children)button.onclick=()=>{
   setFilter(button.dataset.filter);
   list();
 };
-function choose(id,name="INBOX"){
+function choose(id,name="INBOX",kind="physical"){
+  view=kind;
   clearTimeout(timer);
   if(account!==id){folderInfo=[];$("folders").replaceChildren()}
   account=id;
@@ -105,43 +92,69 @@ function choose(id,name="INBOX"){
   $("notice").textContent="";
   renderAccounts();
   loadFolders();
-  list();
+  return list();
 }
+window.openArrival=async message=>{
+  try{
+    const m=await invoke("inbox_item",{message});
+    if(!info(m.account_id))accounts=await invoke("inboxes");
+    if(!await choose(m.account_id))return;
+    const rows=[...$("rows").children];
+    const stack=rows.find(x=>{
+      const data=rowData.get(x);
+      return data.count>1&&data.address&&data.address===m.address;
+    });
+    if(stack){
+      stack.scrollIntoView({block:"nearest"});
+      return openCollection(rowData.get(stack),stack,m);
+    }
+    // A delayed message with an old Date header may fall outside page one.
+    let el=rows.find(x=>x.dataset.mid===message);
+    if(!el){el=row(m);$("rows").prepend(el)}
+    el.scrollIntoView({block:"nearest"});
+    await openBody(rowData.get(el),el);
+  }catch(e){$("notice").textContent=why(e)}
+};
 $("folders").onchange=()=>choose(account,$("folders").value);
 let snippetsEnabled=false,snippetEpoch=0;
-try{snippetsEnabled=localStorage.getItem("showSnippets")==="true"}catch{}
+try{snippetsEnabled=localStorage.getItem("showSnippets")!=="false"}catch{}
 $("snippets").setAttribute("aria-pressed",String(snippetsEnabled));
 function renderInfo(el,m){
   const info=el.querySelector(".info");
-  const identity=address(m.account_id);
-  const status=(m.seen?"已读":"未读")+" · "+identity;
+  const status=address(m.account_id);
   info.replaceChildren();
   if(snippetsEnabled&&m.snippet){
     info.append(node("span","snippet crop",m.snippet));
-    if(!account)info.append(node("span","identity crop",identity));
   }else info.textContent=status;
   info.title=status;
 }
 async function loadSnippets(rows){
   if(!snippetsEnabled)return;
   const epoch=snippetEpoch;
-  const cached=rows.filter(el=>rowData.get(el).cached);
-  for(let i=0;i<cached.length;i+=50){
-    const page=cached.slice(i,i+50);
-    if(epoch!==snippetEpoch||!page.some(el=>el.isConnected))return;
-    try{
-      const result=await invoke("cached_snippets",{account,folder,messages:page.map(el=>el.dataset.mid)});
-      if(epoch!==snippetEpoch)return;
-      const lines=new Map(result);
-      for(const el of page){
-        if(!el.isConnected)continue;
-        const m=rowData.get(el);
-        m.snippet=lines.get(m.id);
-        renderInfo(el,m);
+  const sets=Object.groupBy(rows.filter(el=>rowData.get(el).cached),el=>{
+    const m=rowData.get(el);
+    return m.folder==="INBOX"?"inbox":JSON.stringify([m.account_id,m.folder]);
+  });
+  for(const cached of Object.values(sets)){
+    const first=rowData.get(cached[0]);
+    const scope={folder:first.folder,account:first.folder==="INBOX"?null:first.account_id};
+    for(let i=0;i<cached.length;i+=50){
+      const page=cached.slice(i,i+50);
+      if(epoch!==snippetEpoch||!page.some(el=>el.isConnected))return;
+      try{
+        const result=await invoke("cached_snippets",{...scope,messages:page.map(el=>el.dataset.mid)});
+        if(epoch!==snippetEpoch)return;
+        const lines=new Map(result);
+        for(const el of page){
+          if(!el.isConnected)continue;
+          const m=rowData.get(el);
+          m.snippet=lines.get(m.id);
+          renderInfo(el,m);
+        }
+      }catch(e){
+        if(epoch===snippetEpoch)$("notice").textContent="无法读取本地摘要。"+why(e);
+        return;
       }
-    }catch(e){
-      if(epoch===snippetEpoch)$("notice").textContent="无法读取本地摘要。"+why(e);
-      return;
     }
   }
 }
@@ -151,7 +164,7 @@ $("snippets").onclick=()=>{
   snippetsEnabled=!snippetsEnabled;
   snippetEpoch++;
   $("snippets").setAttribute("aria-pressed",String(snippetsEnabled));
-  const rows=[...$("rows").children];
+  const rows=[...$("rows").children,...$("collection").querySelectorAll(".summary")];
   if(snippetsEnabled)loadSnippets(rows);
   else for(const el of rows){
     const m=rowData.get(el);
@@ -159,30 +172,42 @@ $("snippets").onclick=()=>{
     renderInfo(el,m);
   }
 };
+function shortDate(seconds){
+  const d=new Date(seconds*1000);
+  return d.toDateString()===new Date().toDateString()?d.toTimeString().slice(0,5):(d.getMonth()+1)+"/"+d.getDate();
+}
 function row(m){
-  const sender=m.sender||"未知发件人";
+  const sender=senderName(m);
   const el=node("button","row"+(m.seen?"":" unread"),"");
   el.dataset.mid=m.id;
   const color=Array.from(sender).reduce((a,c)=>(a*31+c.codePointAt(0))%5,0);
   el.append(node("span","avatar c"+color,Array.from(sender)[0].toUpperCase()),
-    node("span","sender crop",(m.category?"【"+m.category+"】":"")+sender),node("span","date",fmt(m.timestamp_s)),
+    node("span","sender crop",(m.category?"【"+m.category+"】":"")+sender),node("span","date",shortDate(m.timestamp_s)),
     node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
     node("span","info crop",""));
-  el.querySelector(".sender").title=sender;
+  el.querySelector(".sender").title=m.sender;
   renderInfo(el,m);
   rowData.set(el,m);
   if(selecting)el.setAttribute("aria-pressed","false");
-  el.onclick=()=>selecting?togglePick(el):openBody(m,el);
+  if(m.count>1){
+    el.classList.add("stack");
+    el.append(node("span","badge",m.count>99?"99+":m.count));
+  }
+  el.oncontextmenu=e=>rowMenu(e,m,el);
+  el.onclick=()=>selecting?togglePick(el):m.count>1?openCollection(m,el):openBody(m,el);
   return el;
 }
-async function list(append=false){
+async function list(append=false,flat=false){
   const seq=++generation, term=$("search").value.trim();
   $("older").hidden=$("more").hidden=true;
   if(!append){
-    selecting=false;
+    $("suggest").hidden=true;
+    setUnread(0);
+    selecting=flat;
+    $("batch").hidden=!flat;
     snippetEpoch++;
-    $("batch").hidden=$("selectMode").hidden=$("snippets").hidden=true;
-    $("selectMode").textContent="多选";
+    $("selectMode").hidden=$("snippets").hidden=true;
+    $("selectMode").textContent=flat?"退出多选":"多选";
     next=null;
     $("rows").replaceChildren();
     $("scroll").scrollTop=0;
@@ -194,18 +219,21 @@ async function list(append=false){
     return;
   }
   try{
-    const page=await invoke("messages",{account,folder,term,filter,before:next});
+    const page=await queryPage({before:next,flat:selecting});
     if(seq!==generation)return;
+    setUnread(page.unread);
+    if(!append)recommend(seq);
     $("coverage").textContent=(term?"仅搜索本地缓存 · ":"本地 ")+page.envelopes+" 封 · 已缓存正文 "+page.cached_bodies+" 封";
-    const seen=new Set(Array.from($("rows").children,x=>x.dataset.mid));
-    const added=page.items.filter(item=>!seen.has(item.id)).map(row);
+    const key=m=>m.grouped&&!selecting?JSON.stringify([m.account_id,m.address]):m.id;
+    const seen=new Set(Array.from($("rows").children,x=>key(rowData.get(x))));
+    const added=page.items.filter(item=>!seen.has(key(item))).map(row);
     $("rows").append(...added);
     loadSnippets(added);
     next=page.next;
     $("selectMode").hidden=$("snippets").hidden=!$("rows").childElementCount;
     if(selecting)updatePicks();
     $("more").hidden=!next;
-    $("older").hidden=!!next||!account||!!term||filter!=="all"||!page.envelopes||historyDone;
+    $("older").hidden=view!=="physical"||!!next||!account||!!term||filter!=="all"||!page.envelopes||historyDone;
     if(!$("rows").childElementCount){
       const synced=folder==="INBOX"?accounts.filter(a=>!account||a.account_id===account).every(a=>a.last_refresh!==null):
         !!folderInfo.find(f=>f.name===folder)?.refreshed;
@@ -227,6 +255,7 @@ function fetchBody(message){
   return pendingBodies.get(message);
 }
 async function openBody(m,el,download=false,explicit=true){
+  if(!el.closest("#collection")&&group){closeCollection();current=null}
   if(current!==el)removeReadRow();
   const seq=++reading;
   const autoVersion=explicit&&!m.seen&&scheduleOptions(m.account_id).seen?info(m.account_id)?.version:null;
@@ -318,7 +347,7 @@ async function openBody(m,el,download=false,explicit=true){
     else readingBodies.delete(id);
   }
 }
-async function sync(ids,target="INBOX"){
+async function sync(ids,target="INBOX",targets=null){
   if(busy)return;
   busy=true;
   $("refresh").disabled=true;
@@ -329,7 +358,7 @@ async function sync(ids,target="INBOX"){
   try{
     const failures=[];
     await Promise.all(ids.map(async id=>{
-      try{await invoke("refresh",{account:id,folder:target})}
+      try{for(const name of targets?.get(id)||[target])await invoke("refresh",{account:id,folder:name})}
       catch(e){syncErrors.set(id,why(e));failures.push(address(id)+" · "+why(e))}
       finally{syncing.delete(id);renderAccounts()}
     }));
@@ -343,7 +372,7 @@ async function sync(ids,target="INBOX"){
   }catch(e){$("notice").textContent=why(e)}
   finally{busy=false;$("add").disabled=false;renderAccounts()}
 }
-$("refresh").onclick=()=>sync(account?[account]:accounts.map(a=>a.account_id),folder);
+$("refresh").onclick=()=>refreshView();
 $("older").onclick=async()=>{
   if(!account||busy||next)return;
   const seq=generation,top=$("scroll").scrollTop,count=$("rows").childElementCount;
@@ -373,6 +402,7 @@ $("more").onclick=()=>list(true);
 $("back").onclick=()=>{
   reading++;
   document.body.classList.remove("reading");
+  if(group){const target=group.el;showEmpty("选择一封邮件","");target.focus();if(view==="unread"||filter==="unread")list();return}
   if(removeReadRow()){
     if(!$("rows").childElementCount)list();
     else{
@@ -383,7 +413,7 @@ $("back").onclick=()=>{
   }
   current?.focus({preventScroll:true});
 };
-$("all").onclick=()=>choose(null);
+
 $("search").oninput=e=>{
   clearTimeout(timer);
   if(selecting)selectRows(false);
@@ -489,7 +519,8 @@ form.onsubmit=async e=>{
   }catch(e){$(dialog.open?"problem":"notice").textContent=oauth&&e.code==="UNSUPPORTED"?"请先配置该服务商的桌面 OAuth 客户端 ID。":why(e)}
   finally{fields.code.value="";$("save").disabled=$("cancel").disabled=false}
 };
-(async()=>{
+
+window.addEventListener("DOMContentLoaded",async()=>{
   try{
     accounts=await invoke("inboxes");
     renderAccounts();
@@ -497,4 +528,4 @@ form.onsubmit=async e=>{
     document.body.dataset.ready="true";
     window.dispatchEvent(new Event("inboxready"));
   }catch(e){$("hint").textContent="无法打开本地邮箱";$("notice").textContent=why(e)}
-})();
+});

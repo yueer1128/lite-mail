@@ -1,0 +1,6 @@
+{
+  "identifier": "mail-toast",
+  "description": "Read the current batch and act on its messages only",
+  "windows": ["toast-*"],
+  "permissions": ["allow-toast-data", "allow-toast-action"]
+}
