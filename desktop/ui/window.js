@@ -31,7 +31,7 @@
   for(const button of actions.slice(0,6)){
     button.title=button.textContent;
     button.setAttribute("aria-label",button.title);
-    button.replaceChildren(icon(button.id),node("span","",button.title));
+    button.replaceChildren(icon(button.id==="starred"?"flagged":button.id),node("span","",button.title));
   }
   function fitActions(){
     if(tools.hidden||!reader.clientWidth)return;

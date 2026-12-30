@@ -61,7 +61,7 @@ section header{padding:0 16px}
 .row .info{grid-area:3/2/4/3}
 .row .date{grid-area:3/3;justify-self:end}
 .unread .sender,.unread .headline{font-weight:600}
-.unread .sender:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ea5045;margin-right:6px}
+.unread:not([data-reading]) .sender:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ea5045;margin-right:6px}
 .date,.info{font-size:12px}
 #more,#older{width:100%;margin:8px 0;color:var(--accent)}
 #folderBar{display:flex;align-items:center;margin:0 12px 10px 16px;gap:6px}
@@ -217,9 +217,29 @@ dialog{max-height:94vh;overflow:auto}
 .p163,.p126,.pY{background:#ed4e49;font-size:9px;border-radius:50%}
 .pG{color:#db4437;background:var(--panel);font-size:15px}
 .account svg{color:#498dda}
-#utilities{display:grid;grid-template-columns:auto auto;border-top:1px solid var(--line);padding:6px 0}
-#utilities button,footer button{font-size:12px;color:var(--muted);padding:3px;min-height:28px;text-align:left}
-#sidebar footer{padding:7px 0}
+#sidebar footer{flex-direction:column;align-items:stretch;gap:2px;padding:7px 0}
+#sidebar footer button{display:flex;align-items:center;gap:9px;padding:7px 10px;font-size:14px}
+#sidebar footer svg{color:var(--muted)}
+#appSettings{margin-top:4px;font-weight:600;background:var(--hover)}
+#sidebar #appSettings:hover{background:var(--focus)}
+#accountOptions{display:flex;gap:6px;margin:16px 0;border-bottom:1px solid var(--line);padding-bottom:16px}
+#accountOptions button{flex:1;background:var(--side);padding:7px 4px}
+#accountOptions button:hover{background:var(--focus)}
+#appearanceDialog h3{margin:18px 0 0;border-top:1px solid var(--line);padding-top:14px;font-size:16px}
+#appearanceDialog p,#formatBody,#reloadBody{font-size:13px;color:var(--muted)}
+#appearanceDialog p{margin:0;line-height:1.55}
+#appearanceDialog fieldset{margin:12px 0}
+#updateRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:14px;padding:12px 0 4px}
+#updateRow>div{margin-right:auto}
+#appVersion{color:var(--muted);font-size:13px}
+#checkUpdate{background:var(--side);border:1px solid var(--line)}
+#checkUpdate:hover{background:var(--focus)}
+#text .mail-center{text-align:center}
+#reloadBody{margin-top:8px}
+#formatBody{margin-top:8px;border:1px solid var(--line)}
+#text table{width:100%;table-layout:fixed}
+#text td:only-child{border:0;padding:3px 0}
+
 section header{padding:0 12px 0 14px}
 #scope{font-size:15px;max-width:46%}
 #search{min-height:28px;height:28px;font-size:13px;padding:3px 8px}
@@ -234,7 +254,9 @@ section header{padding:0 12px 0 14px}
 @supports(top:anchor(bottom)){#listOptions{position-anchor:--filters;top:anchor(bottom);left:anchor(left)}}
 #listInfo,#filters,#folderBar{margin:5px;padding:2px;border:0}
 #rowMenu button{display:block;text-align:left;width:100%}
-#tools button[aria-disabled=true]{opacity:.55;cursor:default}
+#tools #starred[aria-pressed=true]{color:var(--accent)}
+#starred[aria-pressed=true] svg{fill:currentColor}
+.row.flagged:not(.summary) .headline:before{content:"⚑";color:var(--accent);margin-right:5px}
 #tools>button{flex:none}
 #tools{gap:1px}
 #tools>button:hover{background:var(--focus)}
@@ -274,3 +296,12 @@ section header{padding:0 12px 0 14px}
 .preference input{width:16px;min-height:0;margin:0 10px 0 0;accent-color:var(--accent)}
 #groupDialog p{margin:12px 0;color:var(--muted);font-size:13px}
 .preference button{flex:none}
+@media(max-height:760px){
+  #appearanceDialog{padding:14px 20px}
+  #appearanceDialog .actions{position:sticky;bottom:-14px;background:var(--panel);padding:8px 0;margin:0}
+  #appearanceDialog fieldset{margin:8px 0}
+  #appearanceDialog legend{margin-bottom:4px}
+  #appearanceDialog label{padding:6px 2px}
+  #appearanceDialog h3,#updateRow{margin-top:9px;padding-top:8px}
+  #accountOptions{margin:8px 0;padding-bottom:8px}
+}

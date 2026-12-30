@@ -161,14 +161,17 @@ function rowMenu(e,m,el){
   const menu=$("rowMenu");
   menu.hidePopover();menu.replaceChildren();
   const add=(name,fn)=>menu.append(command(name,()=>{menu.hidePopover();if(el.isConnected)fn()}));
-  if(m.count===1)add(m.seen?"标为未读":"标为已读",async()=>{
-    if(pendingSeen.has(m.id))return;
-    manualThrough=reading;
-    try{
-      await changeMessage(versioned(m.account_id),m.id,"seen",!m.seen);
-      accounts=await invoke("inboxes");renderAccounts();await list();
-    }catch(err){$("notice").textContent=why(err)}
-  });
+  if(m.count===1)for(const action of ["seen","starred"]){
+    const label=action==="starred"?flagLabel(m):m.seen?"标为未读":"标为已读";
+    add(label,async()=>{
+      if(pendingSeen.has(m.id))return;
+      manualThrough=reading;
+      try{
+        await changeMessage(versioned(m.account_id),m.id,action,!m[action]);
+        accounts=await invoke("inboxes");renderAccounts();await list();
+      }catch(err){$("notice").textContent=why(err)}
+    });
+  }
   if(m.address)add(m.grouped?"取消聚合":"按发件人聚合",()=>changeRule(m.account_id,m.address,m.grouped?"later":"on"));
   if(m.count>1)add("展开 "+m.count+" 封邮件",()=>openCollection(m,el));
   if(!menu.childElementCount)return;

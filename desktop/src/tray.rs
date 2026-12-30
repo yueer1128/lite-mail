@@ -1,10 +1,15 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::{sync::Arc, time::Duration};
 use tauri::{
     AppHandle,
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+use tokio::{
+    sync::{Notify, broadcast::error::RecvError},
+    time::Instant,
 };
 
 pub fn restore(app: &AppHandle) -> Option<tauri::WebviewWindow> {
@@ -52,48 +57,31 @@ fn tray_icon() -> Image<'static> {
     tauri::include_image!("ui/lite-mail-small.png")
 }
 
-fn badge(icon: &Image<'_>) -> Image<'static> {
-    let (w, h) = (icon.width(), icon.height());
-    let mut pixels = icon.rgba().to_vec();
-    for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let x = (i as u32 % w) as f32 / w as f32 - 0.77;
-        let y = (i as u32 / w) as f32 / h as f32 - 0.23;
-        let d = x.hypot(y);
-        if d < 0.235 {
-            p.copy_from_slice(if d < 0.17 {
-                &[234, 80, 69, 255]
-            } else {
-                &[255; 4]
-            });
-        }
-    }
-    Image::new_owned(pixels, w, h)
+fn blank_icon(icon: &Image<'_>) -> Image<'static> {
+    let mut pixels = vec![0; icon.rgba().len()];
+    // A nonzero alpha in one corner prevents Windows from treating the whole
+    // image as a legacy monochrome mask (which can display a black square).
+    pixels[3] = 1;
+    Image::new_owned(pixels, icon.width(), icon.height())
 }
 
 #[test]
-fn unread_badge_preserves_brand_and_adds_coral_with_white_keyline() {
-    let windows_icons = [16, 24, 32, 48, 64, 128, 256]
-        .into_iter()
-        .map(|size| Image::from_app_icon_resource(size).unwrap());
-    for original in windows_icons.chain([tray_icon()]) {
-        let marked = badge(&original);
-        let width = marked.width() as usize;
-        let pixel = |x, y| &marked.rgba()[4 * (y * width + x)..][..4];
-        assert_eq!(pixel(width * 3 / 4, width / 4), [234, 80, 69, 255]);
-        assert_eq!(pixel(width * 9 / 16, width / 4), [255; 4]);
-        assert_ne!(original.rgba(), marked.rgba());
-        let bottom = width * width * 2;
-        assert_eq!(&original.rgba()[bottom..], &marked.rgba()[bottom..]);
-    }
+fn blank_frame_has_no_visible_logo_and_preserves_size() {
+    let normal = tray_icon();
+    let blank = blank_icon(&normal);
+    assert_eq!(blank.rgba().len(), normal.rgba().len());
+    assert_eq!(blank.rgba().iter().map(|&v| u32::from(v)).sum::<u32>(), 1);
+    assert!(normal.rgba().chunks_exact(4).any(|p| p[3] == 255));
 }
 
-pub fn install(app: &AppHandle) -> tauri::Result<()> {
+pub fn install(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let app = window.app_handle();
     let open = MenuItem::with_id(app, "open", "打开 Lite-Mail", true, None::<&str>)?;
     let sync = MenuItem::with_id(app, "sync", "同步所有邮箱", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出 Lite-Mail", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &sync, &exit])?;
     let normal = tray_icon();
-    let unread = badge(&normal);
+    let blank = blank_icon(&normal);
     let tray = TrayIconBuilder::with_id("mail")
         .icon(normal.clone())
         .tooltip("Lite-Mail")
@@ -130,35 +118,72 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     let mut events = app.state::<Desktop>().backend.inbox_events();
     let batches = toast::start(app.clone());
-    let app = app.clone();
+    let acknowledged = Arc::new(Notify::new());
+    let signal = acknowledged.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Focused(true)) {
+            signal.notify_one();
+        }
+    });
+    let window = window.clone();
     tauri::async_runtime::spawn(async move {
-        let state = app.state::<Desktop>();
+        const STEP: Duration = Duration::from_millis(500);
+        let state = window.state::<Desktop>();
         let backend = &state.backend;
         let mut previous = None;
+        let mut pending = Vec::new();
+        let mut blanked = false;
+        let mut next = Instant::now();
         let mut ids = Vec::new();
         loop {
-            if let Ok(n) = backend.inbox_unread().await
-                && previous != Some(n)
-            {
-                let changed = previous.map(|v| v > 0) != Some(n > 0);
-                let icon = if n > 0 { &unread } else { &normal };
-                let icon_ok = !changed || tray.set_icon(Some(icon.clone())).is_ok();
-                let tooltip = tray.set_tooltip(Some(format!("Lite-Mail · {n} 封未读")));
-                // Retry a failed shell update on the next mailbox event.
-                if icon_ok && tooltip.is_ok() {
+            if let Ok(n) = backend.inbox_unread().await {
+                if previous != Some(n)
+                    && tray
+                        .set_tooltip(Some(format!("Lite-Mail · {n} 封未读")))
+                        .is_ok()
+                {
                     previous = Some(n);
-                } else {
-                    previous = None;
+                }
+                if n == 0 {
+                    pending.clear();
                 }
             }
             if !ids.is_empty() {
+                if !window.is_focused().unwrap_or(false) {
+                    pending.extend_from_slice(&ids);
+                }
                 let _ = batches.try_send(ids);
             }
-            use tokio::sync::broadcast::error::RecvError;
-            ids = match events.recv().await {
-                Ok(ids) => ids,
-                Err(RecvError::Lagged(_)) => vec![],
-                Err(RecvError::Closed) => break,
+            // Only new arrivals can start flashing. Recheck them on mailbox changes,
+            // never on animation frames, even if older unread mail remains.
+            if !pending.is_empty()
+                && let Ok(items) = backend.inbox_items(pending.clone()).await
+            {
+                pending = items
+                    .into_iter()
+                    .filter(|m| !m.seen)
+                    .filter_map(|m| m.id.parse::<i64>().ok())
+                    .collect();
+            }
+            ids = loop {
+                if pending.is_empty() && blanked && tray.set_icon(Some(normal.clone())).is_ok() {
+                    blanked = false;
+                }
+                tokio::select! {
+                    _=acknowledged.notified()=>pending.clear(),
+                    result=events.recv()=>match result{
+                        Ok(batch)=>break batch,
+                        Err(RecvError::Lagged(_))=>break vec![],
+                        Err(RecvError::Closed)=>return,
+                    },
+                    _=tokio::time::sleep_until(next), if !pending.is_empty() || blanked=>{
+                        let frame=if blanked {&normal} else {&blank};
+                        if tray.set_icon(Some(frame.clone())).is_ok(){
+                            blanked = !blanked;
+                        }
+                        next=Instant::now()+STEP;
+                    }
+                }
             };
         }
     });

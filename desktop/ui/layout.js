@@ -25,7 +25,7 @@
       $("appearanceStatus").textContent="";
       return true;
     }catch{
-      $(panel.open?"appearanceStatus":"notice").textContent="无法保存外观设置，已恢复原设置。";
+      $(panel.open?"appearanceStatus":"notice").textContent="无法保存设置，已恢复原设置。";
       return false;
     }
   }
@@ -77,18 +77,52 @@
     if(first&&first.offsetHeight)scroll.scrollTop=offset*first.offsetHeight;
   }
   function syncOptions(){
+    const options={theme:themePreference(),density:prefs.density,bodyMode:bodyMode()};
     for(const input of panel.querySelectorAll("input")){
-      input.checked=input.value===(input.name==="theme"?themePreference():prefs.density);
+      input.checked=input.value===options[input.name];
     }
   }
-  $("appearance").onclick=()=>{
+  $("drafts").prepend(icon("drafts"));
+  $("fileCenter").prepend(icon("attachment"));
+  $("appSettings").prepend(icon("gear"));
+  $("accountOptions").addEventListener("click",e=>{
+    if(e.target.closest("button"))panel.close();
+  },true);
+  const check=$("checkUpdate"),install=$("installUpdate"),status=$("updateStatus");
+  let nextVersion=null;
+  check.onclick=async()=>{
+    check.disabled=true;
+    install.hidden=true;
+    status.textContent="正在检查 GitHub 发布版本…";
+    try{
+      nextVersion=await invoke("check_update");
+      status.textContent=nextVersion?"发现新版本 "+nextVersion:"当前已是最新版本。";
+      install.hidden=!nextVersion;
+    }catch(e){status.textContent=String(e)}
+    finally{check.disabled=false}
+  };
+  install.onclick=async()=>{
+    if(!nextVersion || !await ask("更新到 "+nextVersion+"？","下载并校验后会退出应用，启动 Windows x64 安装向导。请先保存草稿并关闭写信窗口。免安装版不会被原地替换。"))return;
+    check.disabled=install.disabled=true;
+    status.textContent="正在下载并校验安装包…";
+    try{
+      await invoke("install_update",{version:nextVersion});
+      status.textContent="正在启动安装向导…";
+    }catch(e){status.textContent=String(e)}
+    finally{check.disabled=install.disabled=false}
+  };
+  window.__TAURI__.app.getVersion().then(v=>$("appVersion").textContent="v"+v)
+    .catch(()=>status.textContent="无法读取当前版本。");
+  $("appSettings").onclick=()=>{
     $("appearanceStatus").textContent="";
     syncOptions();
     panel.showModal();
   };
   panel.onchange=e=>{
     const {name,value}=e.target;
-    if(name==="theme"){
+    if(name==="bodyMode"){
+      if(persist(name,value))renderBodyMode?.(value==="formatted");
+    }else if(name==="theme"){
       if(persist("theme",value))applyTheme();
     }else if(name==="density"&&updatePrefs({density:value}))applyDensity();
     syncOptions();

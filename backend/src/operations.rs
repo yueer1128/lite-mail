@@ -68,6 +68,7 @@ pub enum MoveTarget {
 }
 #[derive(Clone, Copy)]
 pub(super) enum PartRequest {
+    Reload,
     List,
     Save(u32),
 }

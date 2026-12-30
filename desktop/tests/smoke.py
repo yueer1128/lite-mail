@@ -145,7 +145,7 @@ def run(folder,empty=False,recovery=False):
                     })()""" % key),(width,height,scale,key)
             def mail_actions():
                 js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
-                visible('winMin','winMax','winClose','reply')
+                visible('winMin','winMax','winClose','reply','starred')
                 overflow = js("!$('moreTools').hidden")
                 if overflow:
                     visible('moreTools')
@@ -168,17 +168,17 @@ def run(folder,empty=False,recovery=False):
                         js("$('expand').click()")
                     if js("document.body.matches('.single.reading')"):
                         js("$('back').click()")
-                    visible('settings','write','add','refresh')
-                    js("$('automatic').click()")
+                    visible('appSettings','drafts','fileCenter','write','add','refresh')
+                    js("$('appSettings').click();$('automatic').click()")
                     visible('autoSeen','autoSave','autoCancel')
                     js("$('autoCancel').click()")
-                    visible('appearance')
-                    js("$('appearance').click()")
-                    visible('resetLayout','appearanceDone')
+                    visible('appSettings')
+                    js("$('appSettings').click()")
+                    visible('settings','automatic','groupSettings','resetLayout','appearanceDone')
                     js("$('appearanceDone').click()")
                     js("$('add').click()")
                     visible('cancel','save')
-                    js("$('cancel').click();$('settings').click()")
+                    js("$('cancel').click();$('appSettings').click();$('settings').click()")
                     visible('apply','probe','dismiss','clearBodies')
                     js("$('mode').value='socks5';$('mode').dispatchEvent(new Event('change'))")
                     visible('apply','probe','dismiss')
@@ -226,7 +226,7 @@ def run(folder,empty=False,recovery=False):
                 mail_actions()
                 viewport(1280,800,1)
                 assert js("document.querySelector('section').offsetWidth===320")
-                js("$('appearance').click();$('resetLayout').click();$('appearanceDone').click();document.querySelector('.row').click()")
+                js("$('appSettings').click();$('resetLayout').click();$('appearanceDone').click();document.querySelector('.row').click()")
                 wait("$('text').textContent.startsWith('<img')")
                 assert js("document.querySelector('section').offsetWidth===310")
             call('Emulation.clearDeviceMetricsOverride')
@@ -257,6 +257,15 @@ def run(folder,empty=False,recovery=False):
             print('interrupted send recovered as unknown and resubmission blocked',flush=True)
             return
         if empty:
+            js("$('appSettings').click()")
+            assert js("$('appearanceDialog').open && $('settings').disabled && $('automatic').disabled")
+            wait("$('appVersion').textContent.startsWith('v')")
+            if '--updates' in sys.argv:
+                js("$('checkUpdate').click()")
+                wait("!$('checkUpdate').disabled")
+                assert js("$('updateStatus').textContent.includes('最新版本') || !$('installUpdate').hidden"), js("$('updateStatus').textContent")
+                print('release channel checked',flush=True)
+            js("$('appearanceDone').click()")
             js("document.querySelector('#start').click()")
             assert js("document.querySelector('dialog').open")
             for domain in ['qq.com','163.com','126.com','yeah.net']:
@@ -325,7 +334,7 @@ def run(folder,empty=False,recovery=False):
             assert js("document.querySelectorAll('#collection [data-mid=\"4802\"]').length===1")
             js("choose(null)")
             wait("!!$('rows').querySelector('.stack')")
-            js("$('groupSettings').click()")
+            js("$('appSettings').click();$('groupSettings').click()")
             wait("$('groupDialog').open")
             js("$('groupItems').querySelector('button').click()")
             wait("!$('rows').querySelector('.stack') && $('rows').childElementCount===50")
@@ -338,7 +347,7 @@ def run(folder,empty=False,recovery=False):
             js("$('no').click()")
             wait("!batchRunning")
             js("$('rows').firstChild.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))")
-            assert js("$('rowMenu').textContent.includes('标为已读')")
+            assert js("$('rowMenu').textContent.includes('标为已读') && $('rowMenu').textContent.includes('红旗')")
             js("""$('rowMenu').hidePopover();$('editQuick').click();
                 $('quickItems').querySelector('input').click();
                 $('quickItems').querySelectorAll('button')[1].click();
@@ -360,25 +369,28 @@ def run(folder,empty=False,recovery=False):
             db.execute('INSERT OR REPLACE INTO body_format VALUES(5000,?)',(json.dumps(runs),))
         call('Network.enable')
         js("document.querySelector('.row').click()")
-        wait("document.querySelector('#text').textContent.startsWith('<img')")
+        wait("$('text').querySelector('.mail-heading')?.textContent==='安全排版'")
         time.sleep(.35)
-        assert not js("window.pwned||document.querySelector('#text').childElementCount")
+        assert js("!window.pwned && !$('text').querySelector(':not(span)')")
         print('preview requests',events,flush=True)
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
-        assert events==['http://ipc.localhost/body']
+        assert events==['http://ipc.localhost/body','http://ipc.localhost/change_message']
         events.clear()
         before_files=set((folder/'Lite-Mail-Test/Lite-Mail').rglob('*'))
+        js("$('formatBody').click()")
+        assert js("bodyMode()==='formatted' && !$('text').childElementCount")
         js("$('formatBody').click()")
         wait("$('text').querySelector('.mail-heading')?.textContent==='安全排版'")
         time.sleep(.4)
         assert js("!window.pwned && $('text').querySelectorAll('*').length===2 && !$('text').querySelector(':not(span)') && $('text').textContent.includes('<script>')")
         assert not events, events
         assert not (set((folder/'Lite-Mail-Test/Lite-Mail').rglob('*'))-before_files)
-        js("$('formatBody').click()")
+        js("$('appSettings').click();document.querySelector('input[value=plain]').click();$('appearanceDone').click()")
+        assert js("localStorage.bodyMode==='plain'")
         assert js("$('text').childElementCount===0 && $('text').textContent.startsWith('<img')")
         print('inert formatted reading passed',flush=True)
         height=js("current.offsetHeight")
-        js("""$('appearance').click();
+        js("""$('appSettings').click();
               document.querySelector('input[value=dark]').click();
               document.querySelector('input[value=compact]').click()""")
         assert js("document.documentElement.dataset.theme==='dark' && current.dataset.mid==='5000'")
@@ -401,6 +413,10 @@ def run(folder,empty=False,recovery=False):
           document.querySelector('input[value=standard]').checked && document.body.dataset.density==='standard'""")
         js("document.querySelector('input[value=system]').click();$('appearanceDone').click()")
         assert not events,events
+        js("$('reloadBody').click()")
+        wait("$('reloadBody').textContent==='重试获取排版'")
+        assert js("$('text').textContent.startsWith('<img') && $('actionError').textContent.includes('已保留原正文')")
+        events.clear()
         print('appearance, density, reset and reading preservation passed',flush=True)
         wait("document.querySelectorAll('.snippet').length===49")
         js("$('snippets').click()")
@@ -449,14 +465,14 @@ def run(folder,empty=False,recovery=False):
         js("""$('selectMode').click();$('pickPage').click();$('rows').lastElementChild.click()""")
         assert js("pickedRows().length===50 && !$('applyBatch').disabled && !current")
         js("""$('scroll').scrollTop=$('rows').firstChild.offsetHeight*12;
-              $('appearance').click();document.querySelector('input[value=compact]').click()""")
+              $('appSettings').click();document.querySelector('input[value=compact]').click()""")
         assert js("pickedRows().length===50 && Math.abs($('scroll').scrollTop/$('rows').firstChild.offsetHeight-12)<0.1")
         js("document.querySelector('input[value=standard]').click();$('appearanceDone').click();$('scroll').scrollTop=0")
         js("$('clearPicks').click()")
         assert js("!pickedRows().length && $('applyBatch').disabled")
         js("""$('rows').children[0].click();$('rows').children[1].click();
               $('batchAction').value='unstarred';$('applyBatch').click()""")
-        assert js("$('question').textContent.includes('取消星标') && $('warning').textContent.includes('team3@') && $('warning').textContent.includes('team2@')")
+        assert js("$('question').textContent.includes('取消红旗') && $('warning').textContent.includes('team3@') && $('warning').textContent.includes('team2@')")
         js("$('no').click()")
         wait("!batchRunning")
         assert not events,events
@@ -479,7 +495,7 @@ def run(folder,empty=False,recovery=False):
               }
               return req;
             };
-            $('appearance').click();document.querySelector('input[value=light]').click();$('appearanceDone').click();
+            $('appSettings').click();document.querySelector('input[value=light]').click();$('appearanceDone').click();
             document.querySelectorAll('.row')[2].click();
             document.querySelectorAll('.row')[1].click()""")
         wait("document.querySelector('#text').textContent.startsWith('正文 4999')")
@@ -524,10 +540,10 @@ def run(folder,empty=False,recovery=False):
         assert js("document.querySelector('[data-filter=all]').getAttribute('aria-pressed')==='true'")
         assert js("document.querySelectorAll('#accounts .sync').length===3")
         assert js("invoke('schedule',{account:'1',minutes:1,startup:false,notify:false}).then(()=>false,e=>e.code==='INVALID_CONFIG')")
-        js("$('automatic').click();$('interval').value='15';$('attention').click();$('autoSave').click()")
+        js("$('appSettings').click();$('automatic').click();$('interval').value='15';$('attention').click();$('autoSave').click()")
         wait("!$('schedule').open && scheduleOptions('1').minutes===15")
         assert js("scheduleOptions('1').notify && !scheduleOptions('2').minutes")
-        js("$('automatic').click();$('interval').value='0';$('attention').click();$('autoSave').click()")
+        js("$('appSettings').click();$('automatic').click();$('interval').value='0';$('attention').click();$('autoSave').click()")
         wait("!$('schedule').open && !scheduleOptions('1').minutes")
         js("invoke('schedule',{account:'2',minutes:0,startup:true,notify:false})")
         wait("syncErrors.has('2')")
@@ -543,11 +559,11 @@ def run(folder,empty=False,recovery=False):
         assert js("accounts.every(a=>scheduleOptions(a.account_id).seen)")
         events.clear()
         js("""localStorage.setItem('auto.2',JSON.stringify({minutes:0}));
-            $('automatic').click();$('autoAccount').value='2';selectSchedule()""")
+            $('appSettings').click();$('automatic').click();$('autoAccount').value='2';selectSchedule()""")
         assert js("$('autoSeen').checked")
         js("$('autoSeen').click();$('autoSave').click()")
         wait("!$('schedule').open && !scheduleOptions('2').seen")
-        js("$('automatic').click();$('autoAccount').value='2';selectSchedule()")
+        js("$('appSettings').click();$('automatic').click();$('autoAccount').value='2';selectSchedule()")
         assert js("!$('autoSeen').checked && scheduleOptions('1').seen")
         js("$('autoCancel').click()")
         assert js("!scheduleOptions('2').seen && !scheduleOptions('1').minutes")
@@ -563,16 +579,18 @@ def run(folder,empty=False,recovery=False):
         assert not events,events
         js("""document.querySelector('[data-mid="4998"]').click()""")
         wait("$('text').textContent.startsWith('正文 4998')")
+        assert js("current.matches('.unread[data-reading]') && getComputedStyle(current.querySelector('.sender'),'::before').content==='none'")
         js("""document.querySelector('[data-mid="4996"]').click()""")
         wait("$('text').textContent.startsWith('正文 4996')")
         time.sleep(1.15)
         js("0")
         assert not any(url.endswith('/change_message') for url in events),events
+        assert js("""document.querySelector('[data-mid="4998"]').matches('.unread:not([data-reading])')""")
         # The synthetic account has no usable credentials. A failed write keeps the row unread.
         js("""document.querySelector('[data-mid="4998"]').click()""")
         wait("$('actionError').textContent.includes('自动标记已读失败')")
         assert events.count('http://ipc.localhost/change_message')==1,events
-        assert js("current.classList.contains('unread') && !$('seen').disabled")
+        assert js("current.classList.contains('unread') && !current.hasAttribute('data-reading') && !$('seen').disabled")
         # Simulate the server-confirmed result to check the unread filter and retained body.
         js("""window.originalChange=changeMessage;window.seenCalls=[];
           changeMessage=async(target,mid,action,value)=>{
@@ -586,7 +604,7 @@ def run(folder,empty=False,recovery=False):
         assert js("current.isConnected && !current.classList.contains('unread') && $('text').textContent.startsWith('正文 4998')")
         js("""document.querySelector('[data-mid="4996"]').click()""")
         assert js("""!document.querySelector('[data-mid="4998"]')""")
-        js("changeMessage=window.originalChange;$('automatic').click();$('autoSeen').click();$('autoSave').click()")
+        js("changeMessage=window.originalChange;$('appSettings').click();$('automatic').click();$('autoSeen').click();$('autoSave').click()")
         wait("!$('schedule').open && !scheduleOptions('1').seen")
         js("$('all').click()")
         wait("$('rows').childElementCount===50")
@@ -646,7 +664,7 @@ def run(folder,empty=False,recovery=False):
                     time.sleep(.05)
                 raise RuntimeError(js("document.querySelector('#notice').textContent"))
             assert js("window.__TAURI__.core.invoke('submit_editor').then(()=>false,()=>true)")
-            js("document.querySelector('#settings').click()")
+            js("$('appSettings').click();$('settings').click()")
             js("""document.querySelector('#mode').value='http_connect';
                 document.querySelector('#mode').dispatchEvent(new Event('change'));
                 document.querySelector('#proxy').value='127.0.0.1:1';
@@ -656,7 +674,7 @@ def run(folder,empty=False,recovery=False):
             js("document.querySelector('#apply').click()")
             wait("!document.querySelector('#config').open")
             assert js("window.__TAURI__.core.invoke('inboxes').then(a=>a[0].version==='2'&&a[0].route==='http_connect')")
-            js("""document.querySelector('#settings').click();
+            js("""$('appSettings').click();$('settings').click();
                 document.querySelector('#probe').click();
                 document.querySelector('#which').selectedIndex=1;
                 document.querySelector('#which').dispatchEvent(new Event('change'))""")
@@ -668,7 +686,7 @@ def run(folder,empty=False,recovery=False):
             assert js("document.querySelector('.row[aria-current=true]').classList.contains('unread')===true")
             js("document.querySelector('#starred').click()")
             wait("document.querySelector('#actionError').textContent.length>0")
-            assert js("document.querySelector('#starred').textContent==='取消星标'")
+            assert js("$('starred').title==='取消红旗' && $('starred').getAttribute('aria-pressed')==='true' && current.matches('.flagged')")
             events.clear()
             js("$('archive').click()")
             assert js("$('question').textContent.includes('归档') && $('warning').textContent.includes('@example.test')")
@@ -712,7 +730,7 @@ def run(folder,empty=False,recovery=False):
             wait("document.querySelector('#status').textContent.startsWith('已保存')")
             editor_ws=ws
             ws=main_socket
-            js("""$('appearance').click();document.querySelector('input[value=dark]').click();
+            js("""$('appSettings').click();document.querySelector('input[value=dark]').click();
                   document.querySelector('input[value=compact]').click();$('appearanceDone').click()""")
             ws=editor_ws
             wait("document.documentElement.dataset.theme==='dark'")
@@ -812,7 +830,7 @@ def run(folder,empty=False,recovery=False):
             js("$('snippets').click()")
             wait("current.querySelector('.snippet')!==null")
             events.clear()
-            js("""$('settings').click();$('which').value='3';$('which').dispatchEvent(new Event('change'));
+            js("""$('appSettings').click();$('settings').click();$('which').value='3';$('which').dispatchEvent(new Event('change'));
                   $('clearBodies').click()""")
             assert js("$('warning').textContent.includes('team3@example.test')")
             js("$('no').click()")

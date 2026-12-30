@@ -417,6 +417,13 @@ impl Backend {
             Err(Error::NotCached) => {}
             other => return other,
         }
+        self.fetch_message(id, None).await
+    }
+    /// Rebuild the cached body and formatting only after a successful fetch.
+    pub async fn reload_message(&self, id: i64) -> Result<String> {
+        self.fetch_message(id, Some(PartRequest::Reload)).await
+    }
+    async fn fetch_message(&self, id: i64, request: Option<PartRequest>) -> Result<String> {
         let mut state = self.0.state.lock().await;
         let loc = self.0.local(move |db| db.location(id)).await?;
         let token = state.token(loc.account)?;
@@ -429,7 +436,7 @@ impl Backend {
             .map_err(|_| Error::Blocked)?;
         drop(state);
         self.0
-            .run(loc.account, Request::Body(id, loc, None), token, None)
+            .run(loc.account, Request::Body(id, loc, request), token, None)
             .await?;
         self.cached_body(id).await
     }

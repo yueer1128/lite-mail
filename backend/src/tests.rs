@@ -1850,6 +1850,16 @@ async fn html_projection_is_inert_and_clears_with_body() {
     )
     .await
     .unwrap();
+    s.exchange(
+        &[
+            ("EXAMINE \"INBOX\"", SELECT),
+            (META, &meta),
+            ("UID FETCH 3 (UID BODY.PEEK[1])", &reply),
+        ],
+        app.reload_message(1),
+    )
+    .await
+    .unwrap();
     let runs = app.cached_format(1).await.unwrap();
     assert!(runs[0].heading);
     assert!(runs.iter().any(|r| r.bold && r.text.contains("粗体")));

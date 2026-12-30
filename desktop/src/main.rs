@@ -6,6 +6,7 @@ mod editor;
 mod memory;
 mod toast;
 mod tray;
+mod updates;
 use lite_mail::{Backend, Cursor, Error, Route};
 use serde::Serialize;
 use std::{collections::VecDeque, sync::Mutex};
@@ -275,9 +276,16 @@ async fn conversation(
         .await?)
 }
 #[tauri::command]
-async fn body(app: State<'_, Desktop>, message: String, download: bool) -> Reply<actions::Reading> {
+async fn body(
+    app: State<'_, Desktop>,
+    message: String,
+    download: bool,
+    reload: Option<bool>,
+) -> Reply<actions::Reading> {
     let mid = id(&message)?;
-    let text = if download {
+    let text = if download && reload.unwrap_or(false) {
+        app.backend.reload_message(mid).await?
+    } else if download {
         app.backend.get_message(mid).await?
     } else {
         app.backend.cached_body(mid).await?
@@ -422,16 +430,16 @@ fn main() {
                 editor: Default::default(),
                 cursors: Mutex::default(),
             });
-            let resident = tray::install(app.handle()).is_ok();
-            if !resident {
-                eprintln!("Lite-Mail: tray unavailable, using normal window close");
-            }
             let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_navigation(allowed)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
             #[cfg(windows)]
             memory::watch(&window);
+            let resident = tray::install(&window).is_ok();
+            if !resident {
+                eprintln!("Lite-Mail: tray unavailable, using normal window close");
+            }
             let handle = app.handle().clone();
             window.on_window_event(move |event| {
                 if resident && let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -444,6 +452,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
             inboxes,
             automatic::schedule,
             toast::toast_data,

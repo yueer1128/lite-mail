@@ -1,5 +1,7 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
+        "check_update",
+        "install_update",
         "inboxes",
         "schedule",
         "toast_data",

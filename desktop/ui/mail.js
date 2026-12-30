@@ -54,6 +54,10 @@ function showEmpty(title, guide){
   document.body.classList.remove("reading");
   article.hidden=true;
   $("empty").hidden=false;
+  renderBodyMode=null;
+  $("reloadBody").hidden=true;
+  $("reloadBody").onclick=null;
+  $("formatBody").onclick=null;
   $("text").textContent="";
   $("hint").textContent=title;
   $("guide").textContent=guide;
@@ -183,8 +187,9 @@ function row(m){
   const color=Array.from(sender).reduce((a,c)=>(a*31+c.codePointAt(0))%5,0);
   el.append(node("span","avatar c"+color,Array.from(sender)[0].toUpperCase()),
     node("span","sender crop",(m.category?"【"+m.category+"】":"")+sender),node("span","date",shortDate(m.timestamp_s)),
-    node("span","headline crop",(m.starred?"★ ":"")+(m.subject||"无主题")),
+    node("span","headline crop",m.subject||"无主题"),
     node("span","info crop",""));
+  el.classList.toggle("flagged",!!m.starred);
   el.querySelector(".sender").title=m.sender;
   renderInfo(el,m);
   rowData.set(el,m);
@@ -211,7 +216,7 @@ async function list(append=false,flat=false){
     next=null;
     $("rows").replaceChildren();
     $("scroll").scrollTop=0;
-    showEmpty("选择一封邮件","可在「收信与阅读」中设置已读方式。远程图片已阻止。");
+    showEmpty("选择一封邮件","可在「设置 → 收信与阅读」中设置已读方式。远程图片已阻止。");
   }
   if(!accounts.length){
     $("coverage").textContent="尚未添加邮箱";
@@ -237,7 +242,7 @@ async function list(append=false,flat=false){
     if(!$("rows").childElementCount){
       const synced=folder==="INBOX"?accounts.filter(a=>!account||a.account_id===account).every(a=>a.last_refresh!==null):
         !!folderInfo.find(f=>f.name===folder)?.refreshed;
-      const empty={unread:"暂无未读邮件",starred:"暂无星标邮件"}[filter];
+      const empty={unread:"暂无未读邮件",starred:"暂无红旗邮件"}[filter];
       showEmpty(term?"未找到匹配邮件":!synced?"尚无本地缓存":empty||"文件夹为空",
         term?"仅搜索当前筛选范围内的本地发件人、主题和已缓存正文。":"点击刷新可联网同步当前文件夹。");
     }
@@ -253,6 +258,62 @@ function fetchBody(message){
     pendingBodies.set(message,request);
   }
   return pendingBodies.get(message);
+}
+function bodyMode(){
+  try{return localStorage.getItem("bodyMode")==="plain"?"plain":"formatted"}
+  catch{return "formatted"}
+}
+let renderBodyMode=null;
+function displayBody(data,seq,formatted){
+  renderBodyMode=null;
+  $("formatBody").hidden=true;
+  $("formatBody").onclick=null;
+  $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
+  if(Array.isArray(data.format)&&data.format.some(run=>run.text.trim())){
+    const toggle=$("formatBody");
+    toggle.hidden=false;
+    renderBodyMode=active=>{
+      if(seq!==reading)return;
+      if(active){
+        // Fixed element and classes only. Mail never supplies HTML, URLs or attributes.
+        const doc=document.createDocumentFragment();
+        let table,tr,td,tableId,rowId,cellId,center;
+        for(const run of data.format){
+          const span=document.createElement("span");
+          span.textContent=run.text;
+          for(const style of ["bold","italic","heading","quote","code","underline","strike"]){
+            if(run[style]===true)span.classList.add("mail-"+style);
+          }
+          if(run.cell){
+            const [t,r,c]=run.cell;
+            if(!table||tableId!==t){
+              table=document.createElement("table");
+              doc.append(table);tableId=t;rowId=null;
+            }
+            if(rowId!==r){tr=table.insertRow();rowId=r;cellId=null}
+            if(cellId!==c){td=tr.insertCell();cellId=c}
+          }else table=null;
+          const parent=table?td:doc;
+          if(run.centered){
+            if(!center||center.parentNode!==parent){
+              center=document.createElement("div");
+              center.className="mail-center";
+              parent.append(center);
+            }
+            center.append(span);
+          }else{
+            center=null;
+            parent.append(span);
+          }
+        }
+        $("text").replaceChildren(doc);
+      }else $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
+      toggle.setAttribute("aria-pressed",String(active));
+      toggle.textContent=active?"查看纯文本":"查看安全排版";
+    };
+    toggle.onclick=()=>renderBodyMode(toggle.getAttribute("aria-pressed")!=="true");
+    renderBodyMode(formatted);
+  }
 }
 async function openBody(m,el,download=false,explicit=true){
   if(!el.closest("#collection")&&group){closeCollection();current=null}
@@ -271,7 +332,10 @@ async function openBody(m,el,download=false,explicit=true){
   $("subject").textContent=m.subject||"无主题";
   $("author").textContent=m.sender||"未知发件人";
   $("meta").textContent=address(m.account_id)+" · "+fmt(m.timestamp_s);
+  renderBodyMode=null;
   $("formatBody").hidden=true;
+  $("reloadBody").hidden=true;
+  $("reloadBody").onclick=null;
   $("formatBody").onclick=null;
   $("formatBody").setAttribute("aria-pressed","false");
   $("formatBody").textContent="查看安全排版";
@@ -295,40 +359,30 @@ async function openBody(m,el,download=false,explicit=true){
     }
     if(!data)data=await fetchBody(m.id);
     if(seq===reading){
-      $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
-      if(Array.isArray(data.format)&&data.format.length){
-        const toggle=$("formatBody");
-        toggle.hidden=false;
-        toggle.onclick=()=>{
+      displayBody(data,seq,bodyMode()==="formatted");
+      const reload=$("reloadBody");
+      reload.hidden=false;
+      reload.disabled=false;
+      reload.textContent="重新获取排版";
+      reload.title="联网重新下载这封邮件的正文并更新排版缓存";
+      reload.onclick=async()=>{
+        reload.disabled=true;
+        reload.textContent="正在获取排版…";
+        try{
+          const fresh=await invoke("body",{message:m.id,download:true,reload:true});
           if(seq!==reading)return;
-          const active=toggle.getAttribute("aria-pressed")!=="true";
-          if(active){
-            // Fixed element and classes only. Mail never supplies HTML, URLs or attributes.
-            const doc=document.createDocumentFragment();
-            let table,tr,td,tableId,rowId,cellId;
-            for(const run of data.format){
-              const span=document.createElement("span");
-              span.textContent=run.text;
-              for(const style of ["bold","italic","heading","quote","code","underline","strike"]){
-                if(run[style]===true)span.classList.add("mail-"+style);
-              }
-              if(run.cell){
-                const [t,r,c]=run.cell;
-                if(!table||tableId!==t){
-                  table=document.createElement("table");
-                  doc.append(table);tableId=t;rowId=null;
-                }
-                if(rowId!==r){tr=table.insertRow();rowId=r;cellId=null}
-                if(cellId!==c){td=tr.insertCell();cellId=c}
-                td.append(span);
-              }else{table=null;doc.append(span)}
-            }
-            $("text").replaceChildren(doc);
-          }else $("text").textContent=data.text||"没有可显示的文字，请查看上方附件。";
-          toggle.setAttribute("aria-pressed",String(active));
-          toggle.textContent=active?"查看纯文本":"查看安全排版";
-        };
-      }
+          displayBody(fresh,seq,true);
+          $("files").replaceChildren();
+          showFiles(m,fresh.files);
+          reload.textContent=renderBodyMode?"排版已更新":"此邮件仅有纯文本可用";
+        }catch(e){
+          if(seq===reading){
+            reload.disabled=false;
+            reload.textContent="重试获取排版";
+            $("actionError").textContent="未能更新排版，已保留原正文。"+why(e);
+          }
+        }
+      };
       showFiles(m,data.files);
       if(autoVersion&&data.text.trim())queueSeen(m,el,seq,autoVersion);
       if(!m.cached){

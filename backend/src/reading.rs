@@ -18,6 +18,8 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub heading: bool,
+    #[serde(default)]
+    pub centered: bool,
     pub quote: bool,
     pub code: bool,
 }
@@ -78,6 +80,7 @@ impl Document {
             style & 16 != 0,
         );
         if let Some(last) = self.runs.last_mut()
+            && last.centered == (style & 128 != 0)
             && last.cell == cell
             && last.underline == underline
             && last.strike == strike
@@ -87,6 +90,7 @@ impl Document {
             last.text.push_str(&text);
         } else if self.runs.len() < RUNS {
             self.runs.push(Run {
+                centered: style & 128 != 0,
                 cell,
                 underline,
                 strike,
@@ -101,7 +105,7 @@ impl Document {
             self.failed = true;
         }
     }
-    fn tag(&mut self, name: &str, start: bool) {
+    fn tag(&mut self, name: &str, start: bool, inline: u8) {
         if start
             && matches!(
                 name,
@@ -207,6 +211,8 @@ impl Document {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => 4,
             "blockquote" => 8,
             "pre" | "code" => 16,
+            "center" => 128,
+            "div" | "p" | "span" | "td" | "tr" | "table" | "a" | "font" | "li" | "section" => 0,
             _ => return,
         };
         if start {
@@ -216,13 +222,42 @@ impl Document {
             }
             self.stack.push((
                 name.to_string(),
-                flag | self.stack.last().map_or(0, |s| s.1),
+                inline | flag | self.stack.last().map_or(0, |s| s.1),
             ));
         } else if let Some(i) = self.stack.iter().rposition(|s| s.0 == name) {
             self.stack.truncate(i);
         }
     }
 }
+// Only map known typographic declarations to inert flags, never pass through CSS.
+fn inline_flags(style: &str) -> u8 {
+    let mut flags = 0;
+    for declaration in style.split(';') {
+        let Some((key, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().to_ascii_lowercase();
+        let value = value.trim_end_matches("!important").trim();
+        flags |= match (key.trim().to_ascii_lowercase().as_str(), value) {
+            ("font-weight", "bold" | "bolder" | "600" | "700" | "800" | "900") => 1,
+            ("font-style", "italic" | "oblique") => 2,
+            ("font-size", size)
+                if size
+                    .strip_suffix("px")
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .is_some_and(|px| px >= 20) =>
+            {
+                4
+            }
+            ("text-decoration", "underline") => 32,
+            ("text-decoration", "line-through") => 64,
+            ("text-align", "center") => 128,
+            _ => 0,
+        };
+    }
+    flags
+}
+
 #[derive(Default)]
 struct Sink(RefCell<Document>);
 impl TokenSink for Sink {
@@ -233,7 +268,15 @@ impl TokenSink for Sink {
             match token {
                 Token::TagToken(t) => {
                     let start = t.kind == StartTag;
-                    d.tag(&t.name, start);
+                    let mut inline = 0;
+                    for attr in &t.attrs {
+                        match attr.name.local.as_ref() {
+                            "align" if attr.value.eq_ignore_ascii_case("center") => inline |= 128,
+                            "style" => inline |= inline_flags(&attr.value),
+                            _ => {}
+                        }
+                    }
+                    d.tag(&t.name, start, inline);
                     // A literal closing tag inside script or CSS must never
                     // end an enclosing suppressed element.
                     if start {
@@ -279,6 +322,17 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_typography_is_bounded_and_scoped() {
+        let runs = project(
+            r#"<div style="text-align:center;background:url(https://bad)"><span style="font-size:24px;font-weight: 700">标题</span><span>正文</span></div><p>签名</p>"#,
+        );
+        assert!(runs[0].heading && runs[0].bold && runs[0].centered);
+        assert!(runs[1].centered && !runs[1].heading && !runs[1].bold);
+        assert!(!runs[2].centered);
+        assert!(!serde_json::to_string(&runs).unwrap().contains("https"));
+    }
 
     #[test]
     fn table_and_list_projection_exposes_no_attributes() {

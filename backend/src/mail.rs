@@ -634,7 +634,9 @@ impl Core {
                     return Err(Error::Stale);
                 }
                 drop(items);
-                let plan = sections::Plan::new(&item, *part)?;
+                // Explicit reload bypasses the queue's cache check but fetches normal body sections.
+                let plan =
+                    sections::Plan::new(&item, part.filter(|p| !matches!(p, PartRequest::Reload)))?;
                 drop(item);
                 if let Some(PartRequest::Save(wanted)) = *part {
                     let mid = *id;

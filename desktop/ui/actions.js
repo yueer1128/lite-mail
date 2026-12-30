@@ -255,12 +255,25 @@ function removeReadRow(){
   current=null;
   return true;
 }
+function flagLabel(m){return m.starred?"取消红旗":"标红旗"}
+function showFlag(m){
+  const button=$("starred");
+  button.title=flagLabel(m);
+  button.setAttribute("aria-label",button.title);
+  button.setAttribute("aria-pressed",String(m.starred));
+  button.querySelector("span").textContent=button.title;
+}
 function queueSeen(m,el,seq,version){
+  // Hide only the dot while the read is provisional. A newer open owns its own dot.
+  el.dataset.reading=String(seq);
+  const restoreDot=()=>{
+    if(el.dataset.reading===String(seq))delete el.dataset.reading;
+  };
   setTimeout(async()=>{
     if(seq!==reading||seq<=manualThrough||current!==el||!el.isConnected||m.seen||
        pendingSeen.has(m.id)||document.hidden||!article.getClientRects().length||
        document.querySelector("dialog[open]")||info(m.account_id)?.version!==version||
-       !scheduleOptions(m.account_id).seen)return;
+       !scheduleOptions(m.account_id).seen)return restoreDot();
     pendingSeen.add(m.id);
     messageControls.forEach(k=>$(k).disabled=true);
     try{
@@ -277,11 +290,16 @@ function queueSeen(m,el,seq,version){
         }
         else{
           el.classList.toggle("unread",!m.seen);
-          el.querySelector(".headline").textContent=(m.starred&&!el.matches(".summary")?"★ ":"")+(m.subject||"无主题");
+          el.classList.toggle("flagged",m.starred);
+          const flag=el.querySelector(".flag");
+          if(flag){
+            flag.classList.toggle("raised",m.starred);
+            flag.textContent=m.starred?"⚑":"⚐";
+          }
           renderInfo(el,m);
           if(current===el){
             $("seen").textContent=m.seen?"标为未读":"标为已读";
-            $("starred").textContent=m.starred?"取消星标":"加星";
+            showFlag(m);
           }
         }
       }
@@ -289,6 +307,7 @@ function queueSeen(m,el,seq,version){
       if(current===el)$("actionError").textContent="自动标记已读失败。"+why(e)+" 请刷新核对。";
       return;
     }finally{
+      restoreDot();
       pendingSeen.delete(m.id);
       if(current===el)messageControls.forEach(k=>$(k).disabled=false);
     }
@@ -297,7 +316,7 @@ function queueSeen(m,el,seq,version){
       renderAccounts();
       loadFolders();
     }catch(e){$("notice").textContent=why(e)}
-  },1000);
+  },200);
 }
 $("threadClose").onclick=()=>$("threadBox").close();
 $("threadBox").onclose=()=>$("threadItems").replaceChildren();
@@ -332,7 +351,7 @@ function showActions(m,el,reset=true){
   $("actionError").textContent="";
   $("tools").hidden=false;
   $("seen").textContent=m.seen?"标为未读":"标为已读";
-  $("starred").textContent=m.starred?"取消星标":"加星";
+  showFlag(m);
   for(const kind of ["reply","replyAll","forward"])$(kind).onclick=()=>launch(m.account_id,kind,m.id);
   const controls=messageControls;
   for(const action of controls){
@@ -564,7 +583,7 @@ function selectRows(active){
   $("batch").hidden=!active;
   $("selectMode").textContent=active?"退出多选":"多选";
   if(active)showEmpty("批量整理邮件","选择最多 50 封邮件，再选择标记、归档或移动操作。");
-  else showEmpty("选择一封邮件","可在「收信与阅读」中设置已读方式。远程图片已阻止。");
+  else showEmpty("选择一封邮件","可在「设置 → 收信与阅读」中设置已读方式。远程图片已阻止。");
   for(const el of $("rows").children){
     el.removeAttribute("aria-current");
     if(active)el.setAttribute("aria-pressed","false");

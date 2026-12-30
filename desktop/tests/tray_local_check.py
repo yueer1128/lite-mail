@@ -59,6 +59,10 @@ def build_fixture(case):
             'if key.starts_with("fixture"){return Ok(Zeroizing::new("dummy".into()));}\n        entry(key)?.get_password()')
     replace('desktop/src/tray.rs','previous = Some(n);',
             'eprintln!("tray-count={n}"); previous = Some(n);')
+    replace('desktop/src/tray.rs','blanked = !blanked;',
+            'blanked = !blanked; eprintln!("tray-blank={blanked}");')
+    replace('desktop/src/tray.rs','blanked = false;\n                }',
+            'blanked = false; eprintln!("tray-blank=false");\n                }')
     target=root/'desktop/target'
     subprocess.run(['cargo','build','--locked','--offline','--target-dir',target],
                    cwd=case/'desktop',check=True)
@@ -101,7 +105,7 @@ def seed(folder):
         db.executescript((root/'backend/src/schema.sql').read_text())
         for n in [1,2]:
             db.execute("INSERT INTO accounts VALUES(?,?,?,?,?,?,?,?,?,?)",(n,f'team{n}@example.test','local','127.0.0.1',server.server_address[1],'127.0.0.1',1,'direct',1,f'fixture{n}'))
-        # A large historical mailbox must set the badge without spawning a toast.
+        # A large historical mailbox must update the tooltip without spawning a toast.
         db.execute("INSERT INTO folders VALUES(1,'INBOX',9,1770000000)")
         db.executemany("INSERT INTO messages VALUES(?,1,'INBOX',9,?,1770000000,'history','test',0,0,100)",
                        ((n,n) for n in range(1,1001)))
@@ -195,9 +199,16 @@ def run(folder):
                 assert db.execute("SELECT count(*) FROM messages WHERE folder='INBOX' AND seen=0").fetchone()==(n,)
         wait("document.querySelector('#sidebar .logo')?.naturalWidth === 192")
         assert js("Array.from(document.images).every(i=>i.naturalWidth && i.naturalWidth===i.naturalHeight && i.width===i.height)")
+        def frames():
+            return [line for line in log.read_bytes().splitlines() if line.startswith(b'tray-blank=')]
+        def steady():
+            until(lambda:frames() and frames()[-1]==b'tray-blank=false')
+            n=len(frames())
+            time.sleep(1.3)
+            assert len(frames())==n
         count(1000)
         time.sleep(2.4)
-        assert not target()
+        assert not target() and not frames()
         def menu(index):
             u.PostMessageW(tray,6002,0,0x205)
             popup=until(lambda:next((h for (c,n),h in windows().items() if c=='#32768'),None))
@@ -262,6 +273,7 @@ def run(folder):
         js("invoke('schedule',{account:'1',minutes:0,startup:true,notify:false})")
         t=toast()
         count(1)
+        assert frames()[:2]==[b'tray-blank=true',b'tray-blank=false']
         assert not u.IsWindowVisible(main)
         assert 4.6<gone(t)<6
         refresh()
@@ -270,6 +282,7 @@ def run(folder):
         read_through=2
         refresh()
         count(0)
+        steady()
         read_through=1
         refresh()
         count(1)
@@ -301,7 +314,8 @@ def run(folder):
         wait("$('subject').textContent==='Project update 4'")
         wait("$('seen').textContent==='标为未读' && !pendingSeen.size")
         assert seen_writes==[4]
-        print('open passed')
+        steady()
+        print('open and tray flash acknowledgement passed')
         total=5
         refresh()
         t=toast()

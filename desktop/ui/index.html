@@ -18,9 +18,11 @@
 <div class="label">邮箱账号<button id="add" title="添加邮箱" aria-label="添加邮箱">＋</button></div>
 <nav id="accounts"></nav>
 </div>
-<div id="utilities"><button id="drafts" disabled>草稿与发送记录</button><button id="fileCenter" disabled>附件中心</button>
-<button id="automatic" disabled>收信与阅读</button><button id="groupSettings">聚合规则</button></div>
-<footer><button id="settings" disabled>账号设置</button><button id="appearance">外观</button></footer>
+<footer>
+<button id="drafts" disabled>草稿与发送记录</button>
+<button id="fileCenter" disabled>附件中心</button>
+<button id="appSettings" aria-haspopup="dialog">设置</button>
+</footer>
 <div class="divider" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击重置"></div>
 </aside>
 <section>
@@ -31,7 +33,7 @@
 <div id="filters" role="group" aria-label="筛选本地邮件" hidden>
 <button data-filter="all" aria-pressed="true">全部</button>
 <button data-filter="unread" aria-pressed="false">未读</button>
-<button data-filter="starred" aria-pressed="false">星标</button>
+<button data-filter="starred" aria-pressed="false">红旗</button>
 </div>
 <div id="listInfo"><div id="coverage"></div><button id="snippets" aria-pressed="false" title="显示本地缓存的正文摘要，不下载邮件" hidden>摘要</button><button id="selectMode" hidden>多选</button></div>
 </div>
@@ -39,7 +41,7 @@
 <div id="rowMenu" popover></div>
 <div id="batch" hidden>
 <div><button id="pickPage">选前 50 封</button><span id="picked" role="status"></span><button id="clearPicks">清空</button></div>
-<div><select id="batchAction" aria-label="批量操作"><option value="seen">标为已读</option><option value="unseen">标为未读</option><option value="starred">加星</option><option value="unstarred">取消星标</option><option value="archive">归档</option><option value="trash">移至废纸篓</option><option value="move">移动到…</option></select><button class="primary" id="applyBatch">应用</button></div>
+<div><select id="batchAction" aria-label="批量操作"><option value="seen">标为已读</option><option value="unseen">标为未读</option><option value="starred">标红旗</option><option value="unstarred">取消红旗</option><option value="archive">归档</option><option value="trash">移至废纸篓</option><option value="move">移动到…</option></select><button class="primary" id="applyBatch">应用</button></div>
 </div>
 <div role="status" id="notice"></div>
 <button id="arrivals" hidden></button>
@@ -48,8 +50,8 @@
 </section>
 <main>
 <header data-tauri-drag-region><button id="back">‹ 返回列表</button><div id="tools" data-tauri-drag-region hidden>
-<button id="reply">回复</button><button id="replyAll">全部回复</button><button id="forward">转发</button><button id="trash">删除</button><button id="remind" aria-disabled="true">稍后提醒（暂不支持）</button><button id="archive">归档</button>
-<button id="thread">会话</button><button id="seen">标为已读</button><button id="starred">加星</button><button id="move">移动到…</button>
+<button id="reply">回复</button><button id="starred" aria-pressed="false">标红旗</button><button id="replyAll">全部回复</button><button id="forward">转发</button><button id="trash">删除</button><button id="archive">归档</button>
+<button id="thread">会话</button><button id="seen">标为已读</button><button id="move">移动到…</button>
 <button id="moreTools" popovertarget="toolMenu" title="更多邮件操作" aria-label="更多邮件操作" hidden><svg width="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>
 <div id="toolMenu" popover></div>
 </div>
@@ -60,7 +62,7 @@
 </div></header>
 <div id="empty"><img class="logo" src="lite-mail-logo.png" width="72" height="72" alt="" draggable="false">
 <h2 id="hint">正在读取本地缓存</h2><p id="guide"></p><button id="start" class="primary" hidden>添加邮箱</button></div>
-<div id="collection" hidden></div><article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><div id="actionError" role="status"></div><div id="files"></div><button id="formatBody" aria-pressed="false" hidden>查看安全排版</button><pre id="text"></pre><button id="download" hidden>重试下载正文</button></article>
+<div id="collection" hidden></div><article hidden><h2 id="subject"></h2><p id="author"></p><p id="meta"></p><div id="actionError" role="status"></div><div id="files"></div><button id="formatBody" aria-pressed="false" hidden>查看安全排版</button><button id="reloadBody" hidden>重新获取排版</button><pre id="text"></pre><button id="download" hidden>重试下载正文</button></article>
 </main>
 <dialog>
 <form autocomplete="off">
@@ -90,7 +92,18 @@
 </form>
 </dialog>
 <dialog id="appearanceDialog" aria-labelledby="appearanceTitle">
-<h2 id="appearanceTitle"><img class="logo" src="lite-mail-logo.png" width="24" height="24" alt="" draggable="false">外观</h2>
+<h2 id="appearanceTitle"><img class="logo" src="lite-mail-logo.png" width="24" height="24" alt="" draggable="false">设置</h2>
+<div id="accountOptions">
+<button id="settings" disabled>账号设置</button>
+<button id="automatic" disabled>收信与阅读</button>
+<button id="groupSettings">聚合规则</button>
+</div>
+<fieldset><legend>默认正文显示</legend>
+<label><input type="radio" name="bodyMode" value="formatted">安全排版</label>
+<label><input type="radio" name="bodyMode" value="plain">纯文本</label>
+</fieldset>
+<p>适用于所有账号。没有排版时显示纯文本，始终阻止远程图片。</p>
+<h3>外观</h3>
 <fieldset><legend>主题</legend>
 <label><input type="radio" name="theme" value="system">跟随系统</label>
 <label><input type="radio" name="theme" value="light">浅色</label>
@@ -101,7 +114,13 @@
 <label><input type="radio" name="density" value="standard">标准</label>
 <label><input type="radio" name="density" value="relaxed">宽松</label>
 </fieldset>
-<p>更改即时保存。恢复默认布局会重置侧栏、列表宽度和密度，保留主题和摘要设置。</p>
+<p>更改自动保存。恢复默认布局只重置分栏宽度和列表密度。</p>
+<div id="updateRow">
+<div><strong>应用更新</strong> <span id="appVersion"></span></div>
+<button id="checkUpdate">检查更新</button>
+<button id="installUpdate" class="primary" hidden>下载并安装</button>
+</div>
+<p id="updateStatus" role="status"></p>
 <div id="appearanceStatus" role="status"></div>
 <div class="actions"><button id="resetLayout">恢复默认布局</button><button class="primary" id="appearanceDone">完成</button></div>
 </dialog>
@@ -122,7 +141,7 @@
 <label><input id="attention" type="checkbox">有新未读邮件时闪烁任务栏图标</label>
 <p>仅在应用运行时按账号连接设置检查收件箱。保存后从下个周期开始，不自动下载正文。新邮件浮层会显示发件人、主题及已缓存的正文摘要。</p>
 <label><input id="autoSeen" type="checkbox" checked>打开邮件后标为已读</label>
-<p>正文显示 1 秒后联网更新服务器标记，包括从本机缓存打开的邮件。快速切换或正文读取失败时不标记。</p>
+<p>正文显示后立即隐藏红点，停留约 0.2 秒后同步已读。快速切走或更新失败时恢复红点。</p>
 <div id="autoError" role="alert" class="error"></div>
 <div class="actions"><button id="autoCancel">取消</button><button id="autoSave" class="primary">保存</button></div>
 </dialog>
