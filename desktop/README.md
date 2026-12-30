@@ -1,10 +1,10 @@
-# Lite Mail 桌面联调版
+# Lite Mail 桌面端
 
 Windows x64，需要 Microsoft Edge WebView2 Runtime。使用 Tauri 2、原生 HTML/CSS/JavaScript 和相邻的 Rust 后端。应用内置静态资源，不需要启动开发服务器。当前支持收件箱操作、QQ 和网易账号连接设置、独立写信与本地草稿。
 
 ## 本机运行
 
-使用项目根目录 [BACKEND.md](../BACKEND.md) 第 10 节的 Rust 工具链，从根目录运行。首次构建需要获取 desktop 自己的锁定依赖。Windows GNU 使用 Rust 自带链接库，MSVC 环境无需设置该选项。
+使用支持 Rust 2024 的稳定版工具链，从仓库根目录运行。首次构建需要下载锁定的依赖。Windows GNU 工具链可先设置 `$env:RUSTFLAGS = "-C link-self-contained=yes"` 来使用 Rust 自带链接库。MSVC 环境无需设置该选项。
 
 ```powershell
 cd desktop
@@ -15,7 +15,19 @@ cargo test --locked
 .\target\release\lite-mail-desktop.exe
 ```
 
-复制部署时将 exe 与同目录 WebView2Loader.dll 放在一起。同一数据库只允许一个新版实例。测试时请使用 [独立启动入口和统一验收说明](../ACCEPTANCE.md)。应用使用 %LOCALAPPDATA%\Lite-Mail\mail.sqlite3，启动会运行数据库迁移及未完成提交的恢复逻辑。凭据保存在 Windows 凭据管理器，邮件缓存未加密。
+Beta 版直接使用 `%LOCALAPPDATA%\Lite-Mail-Test\Lite-Mail` 下的邮件库。凭据保存在 Windows 凭据管理器，收件正文未加密。请使用测试账号。
+
+## 打包 Windows x64
+
+在上面的 desktop 目录中退出运行的应用后执行。需要 Node.js、npm 和 Windows x64 Rust 工具链。首次打包时 Tauri 会下载 NSIS 和 WiX。更改预发行版本时同步更新 tauri.conf.json 中的 WiX 数字版本。
+
+```powershell
+npx --yes @tauri-apps/cli@2.13.1 bundle --bundles nsis
+npx --yes @tauri-apps/cli@2.13.1 bundle --bundles msi
+..\scripts\package-beta.ps1
+```
+
+[打包脚本](../scripts/package-beta.ps1) 在仓库根目录的 `dist/<版本号>/` 下生成中文 EXE、MSI、免安装 ZIP 和 SHA-256 清单。ZIP 仅包含应用和 WebView2Loader.dll。
 
 ## 使用
 

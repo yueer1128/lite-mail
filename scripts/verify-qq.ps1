@@ -1,6 +1,6 @@
 # Run with PowerShell 7 after cargo build --example qq_check.
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $PSScriptRoot 'target/debug/examples/qq_check.exe'
+$exe = Join-Path $PSScriptRoot '../backend/target/debug/examples/qq_check.exe'
 if (!(Test-Path -LiteralPath $exe)) { throw 'Build qq_check first.' }
 $Host.UI.RawUI.WindowTitle = 'Lite-Mail | QQ email verification'
 Write-Host 'Lite-Mail | QQ 邮箱验证'

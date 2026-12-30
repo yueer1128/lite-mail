@@ -1,12 +1,11 @@
-"""Regenerate the checked-in desktop icons from the supplied originals (Pillow)."""
+"""Regenerate the desktop UI PNGs from the brand artwork (Pillow)."""
 from pathlib import Path
-from shutil import copyfile
 
 from PIL import Image, ImageFilter
 
 root = Path(__file__).resolve().parents[1]
 desktop = root / "desktop"
-with Image.open(root / "lite-mail-logo.png") as logo:
+with Image.open(root / "assets/branding/lite-mail-logo.png") as logo:
     if logo.size != (1024, 1024):
         raise ValueError("Expected a 1024 × 1024 brand image")
     logo.resize((192, 192), Image.Resampling.LANCZOS).save(
@@ -17,4 +16,3 @@ with Image.open(root / "lite-mail-logo.png") as logo:
     small.filter(ImageFilter.UnsharpMask(1, 110, 3)).save(
         desktop / "ui/lite-mail-small.png"
     )
-copyfile(root / "lite-mail-logo.ico", desktop / "icons/icon.ico")

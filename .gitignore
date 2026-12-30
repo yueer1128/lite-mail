@@ -1,4 +1,14 @@
 /.local/
+/BACKEND.md
+/FRONTEND.md
+/ACCEPTANCE.md
+/dist/
+__pycache__/
+*.pyc
+*.log
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 /backend/target/
 /desktop/target/
 /desktop/gen/

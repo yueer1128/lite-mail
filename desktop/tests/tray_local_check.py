@@ -107,7 +107,7 @@ def seed(folder):
                        ((n,n) for n in range(1,1001)))
 
 def run(folder):
-    seed(folder/'Lite-Mail')
+    seed(folder/'Lite-Mail-Test/Lite-Mail')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port=sock.getsockname()[1]
@@ -191,7 +191,7 @@ def run(folder):
                 lines=[s for s in log.read_bytes().splitlines() if s.startswith(b'tray-count=')]
                 return lines and lines[-1]==f'tray-count={n}'.encode()
             until(updated)
-            with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
+            with closing(sqlite3.connect(folder/'Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db:
                 assert db.execute("SELECT count(*) FROM messages WHERE folder='INBOX' AND seen=0").fetchone()==(n,)
         wait("document.querySelector('#sidebar .logo')?.naturalWidth === 192")
         assert js("Array.from(document.images).every(i=>i.naturalWidth && i.naturalWidth===i.naturalHeight && i.width===i.height)")
@@ -320,7 +320,7 @@ def run(folder):
         total=7
         hide()
         refresh()
-        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
+        with closing(sqlite3.connect(folder/'Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db:
             mid=db.execute("SELECT id FROM messages WHERE account=1 AND uid=7").fetchone()[0]
         js("invoke('body',{message:'%d',download:true})"%mid)
         t=toast()

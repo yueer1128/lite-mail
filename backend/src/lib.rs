@@ -269,9 +269,17 @@ impl State {
 impl Backend {
     #[cfg(windows)]
     pub async fn open() -> Result<Self> {
+        Self::open_profile("Lite-Mail").await
+    }
+    #[cfg(windows)]
+    pub async fn open_beta() -> Result<Self> {
+        Self::open_profile("Lite-Mail-Test/Lite-Mail").await
+    }
+    #[cfg(windows)]
+    async fn open_profile(profile: &'static str) -> Result<Self> {
         let path =
             std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(Error::Storage)?)
-                .join("Lite-Mail");
+                .join(profile);
         let store = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&path).map_err(|_| Error::Storage)?;
             // Keep the lock alive as long as any database worker can still run.

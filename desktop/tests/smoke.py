@@ -86,7 +86,7 @@ def exit_from_tray(proc):
 
 def run(folder,empty=False,recovery=False):
     if not empty and not recovery:
-        seed(folder/'Lite-Mail')
+        seed(folder/'Lite-Mail-Test/Lite-Mail')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port=sock.getsockname()[1]
@@ -354,7 +354,7 @@ def run(folder,empty=False,recovery=False):
             print('sender recommendations, address and account isolation, cards, pagination, cancellation and shortcuts passed',flush=True)
             return
         # Treat even a malicious cached run as text. No remote markup reaches a parser.
-        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db,db:
+        with closing(sqlite3.connect(folder/'Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db,db:
             runs=[dict(text=text,bold=False,heading=heading,italic=False,code=False,quote=False)
                   for text,heading in [('安全排版',True),(attack,False)]]
             db.execute('INSERT OR REPLACE INTO body_format VALUES(5000,?)',(json.dumps(runs),))
@@ -367,13 +367,13 @@ def run(folder,empty=False,recovery=False):
         assert not any('127.0.0.1:1/' in url or url.startswith('file:') for url in events)
         assert events==['http://ipc.localhost/body']
         events.clear()
-        before_files=set((folder/'Lite-Mail').rglob('*'))
+        before_files=set((folder/'Lite-Mail-Test/Lite-Mail').rglob('*'))
         js("$('formatBody').click()")
         wait("$('text').querySelector('.mail-heading')?.textContent==='安全排版'")
         time.sleep(.4)
         assert js("!window.pwned && $('text').querySelectorAll('*').length===2 && !$('text').querySelector(':not(span)') && $('text').textContent.includes('<script>')")
         assert not events, events
-        assert not (set((folder/'Lite-Mail').rglob('*'))-before_files)
+        assert not (set((folder/'Lite-Mail-Test/Lite-Mail').rglob('*'))-before_files)
         js("$('formatBody').click()")
         assert js("$('text').childElementCount===0 && $('text').textContent.startsWith('<img')")
         print('inert formatted reading passed',flush=True)
@@ -415,7 +415,7 @@ def run(folder,empty=False,recovery=False):
         assert events==['http://ipc.localhost/cached_snippets'],events
         js("$('snippets').click()")
         assert js("!document.querySelector('.snippet') && current.dataset.mid==='5000'")
-        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db,db:
+        with closing(sqlite3.connect(folder/'Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db,db:
             db.execute("INSERT INTO inspected VALUES(5001)")
             db.executemany("INSERT INTO attachments VALUES(5001,?,?,'text/plain',1024)",
                            [(i,f'附件_{i}%.txt') for i in range(1,54)])
@@ -616,7 +616,7 @@ def run(folder,empty=False,recovery=False):
         assert js("downloads.join(',')==='4951,4951'")
         js("fetchBody=window.originalBody;0")
         print('cache miss, rapid switch, automatic download and retry passed',flush=True)
-        with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
+        with closing(sqlite3.connect(folder/'Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db:
             assert db.execute('select seen from messages where id=5000').fetchone()==(0,)
         print('permissions, paging, scope, search, theme, late response, read-only body passed',flush=True)
         times=js("""(async()=>{
@@ -825,7 +825,7 @@ def run(folder,empty=False,recovery=False):
             assert js("!document.querySelector('[data-mid=\"5000\"] .snippet')")
             assert events.count('http://ipc.localhost/clear_cached_bodies')==1,events
             assert not any(url.endswith(('/refresh','/body')) for url in events)
-            with closing(sqlite3.connect(folder/'Lite-Mail/mail.sqlite3')) as db:
+            with closing(sqlite3.connect(folder/'Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db:
                 assert db.execute('SELECT count(*) FROM bodies JOIN messages ON message=id WHERE account=3').fetchone()==(0,)
                 assert db.execute('SELECT count(*) FROM bodies WHERE message=4999').fetchone()==(1,)
             js("$('dismiss').click();$('snippets').click()")
@@ -861,7 +861,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         run(Path(temp)/'seeded')
         if '--operations' in sys.argv:
-            with closing(sqlite3.connect(Path(temp)/'seeded/Lite-Mail/mail.sqlite3')) as db,db:
+            with closing(sqlite3.connect(Path(temp)/'seeded/Lite-Mail-Test/Lite-Mail/mail.sqlite3')) as db,db:
                 # Seed legacy payloads for the transactional protection upgrade.
                 db.execute("PRAGMA user_version=13")
                 content=json.dumps(dict(to=['local@example.test'],cc=[],bcc=[],subject='held',text='held body'))

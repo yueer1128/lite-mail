@@ -72,7 +72,7 @@ def window(pid):
 
 def measure(folder, path, seconds):
     from smoke import seed, exit_from_tray
-    seed(folder/'Lite-Mail')
+    seed(folder/'Lite-Mail-Test/Lite-Mail')
     env = dict(os.environ, LOCALAPPDATA=str(folder), WEBVIEW2_USER_DATA_FOLDER=str(folder/'webview'))
     with subprocess.Popen([path], env=env) as proc:
         app = psutil.Process(proc.pid)

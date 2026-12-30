@@ -414,7 +414,7 @@ fn allowed(url: &tauri::Url) -> bool {
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            let backend = tauri::async_runtime::block_on(Backend::open())
+            let backend = tauri::async_runtime::block_on(Backend::open_beta())
                 .map_err(|e| std::io::Error::other(e.description()))?;
             app.manage(Desktop {
                 backend,
